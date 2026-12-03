@@ -189,6 +189,19 @@ def _detect_supported_elements(config: ProjectConfig) -> set[str] | None:
     return None
 
 
+def _load_structure_file(path: str):
+    """Read a structure file (CIF, POSCAR, xyz, ... via pymatgen) into a stored StructureData."""
+    from pathlib import Path as PPath
+
+    from aiida.orm import StructureData as OrmStructureData
+    from pymatgen.core import Structure
+
+    node = OrmStructureData(pymatgen=Structure.from_file(path))
+    node.label = PPath(path).stem
+    node.base.extras.set("source_file", str(PPath(path).resolve()))
+    return node.store()
+
+
 def _parse_3int(value: str | None, name: str, default: list[int] | None = None) -> list[int] | None:
     """Parse a comma-separated string of 3 positive integers, e.g. '3,3,1'."""
     if value is None:
@@ -434,11 +447,8 @@ def run(
             )
             console.print(f"[green]Loaded {len(structures)} structures from specified files[/green]")
         else:
-            from aiida.orm import StructureData as OrmStructureData
-
             try:
-                sm = OrmStructureData.get_or_create(structure_file)
-                structures = [sm[0]]
+                structures = [_load_structure_file(structure_file)]
             except Exception as e:
                 console.print(f"[red]Error:[/red] Failed to load structure: {e}")
                 raise typer.Exit(1)
@@ -537,10 +547,7 @@ def run(
             console.print("[red]Error:[/red] Provide --structure for single-point mode")
             raise typer.Exit(1)
 
-        from aiida.orm import StructureData as OrmStructureData
-
-        sm = OrmStructureData.get_or_create(structure_file)
-        structure = sm[0]
+        structure = _load_structure_file(structure_file)
 
         from aiida_gw.workflows.single_point import SinglePointWorkChain
 
@@ -560,10 +567,7 @@ def run(
             console.print("[red]Error:[/red] Provide --structure for relaxation mode")
             raise typer.Exit(1)
 
-        from aiida.orm import StructureData as OrmStructureData
-
-        sm = OrmStructureData.get_or_create(structure_file)
-        structure = sm[0]
+        structure = _load_structure_file(structure_file)
 
         from aiida_gw.workflows.relaxation import RelaxWorkChain
 
