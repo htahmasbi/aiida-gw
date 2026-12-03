@@ -7,7 +7,8 @@ from pymatgen.core import Lattice, Structure
 from aiida_gw.transformations.structures import (
     _center_slab,
     make_supercell,
-    rotate_xy_to_xz,
+    prepare_2d_structure,
+    set_vacuum_z,
 )
 
 
@@ -31,26 +32,37 @@ class TestCenterSlab:
         assert centered.species == bn_structure.species
 
 
-class TestRotateXyToXz:
-    def test_vacuum_becomes_y(self, bn_structure):
-        rotated = rotate_xy_to_xz(bn_structure, vacuum=15)
-        cell = rotated.lattice.matrix
-        # Y dimension should be ~vacuum (vacuum), Z should be small (in-plane)
-        assert cell[1, 1] == pytest.approx(15.0, abs=0.1)
-        assert cell[2, 2] < 5.0
+class TestSetVacuumZ:
+    def test_vacuum_along_z(self, bn_structure):
+        out = set_vacuum_z(bn_structure, vacuum=20)
+        cell = out.lattice.matrix
+        assert cell[2] == pytest.approx([0.0, 0.0, 20.0])
 
-    def test_inplane_preserved(self, bn_structure):
-        rotated = rotate_xy_to_xz(bn_structure, vacuum=15)
-        cell = rotated.lattice.matrix
-        # In-plane components X and Z should have non-zero magnitude
-        assert abs(cell[0, 0]) > 0
-        assert abs(cell[2, 0]) > 0 or abs(cell[0, 2]) > 0
+    def test_inplane_vectors_preserved(self, bn_structure):
+        out = set_vacuum_z(bn_structure, vacuum=20)
+        np.testing.assert_allclose(out.lattice.matrix[:2], bn_structure.lattice.matrix[:2], atol=1e-10)
 
-    def test_slab_centered(self, bn_structure):
-        rotated = rotate_xy_to_xz(bn_structure, vacuum=15)
-        frac = rotated.frac_coords
-        # Atoms should be near center of Y (vacuum direction)
-        assert abs(np.mean(frac[:, 1]) - 0.5) < 0.1
+    def test_slab_centered_along_z(self, bn_structure):
+        out = set_vacuum_z(bn_structure, vacuum=20)
+        assert np.mean(out.frac_coords[:, 2]) == pytest.approx(0.5, abs=1e-6)
+
+    def test_interatomic_distances_preserved(self, bn_structure):
+        out = set_vacuum_z(bn_structure, vacuum=20)
+        assert out.get_distance(0, 1) == pytest.approx(bn_structure.get_distance(0, 1))
+
+    def test_z_components_of_inplane_vectors_dropped(self, caplog):
+        lattice = Lattice([[2.5, 0, 0.2], [0, 2.5, 0], [0, 0, 15]])
+        s = Structure(lattice, ["B"], [[0, 0, 0]])
+        out = set_vacuum_z(s, vacuum=20)
+        assert out.lattice.matrix[0, 2] == 0.0
+        assert "z components" in caplog.text
+
+
+class TestPrepare2dStructure:
+    def test_supercell_then_xy_layout(self, bn_structure):
+        out = prepare_2d_structure(bn_structure, vacuum=18, supercell=[2, 2, 1])
+        assert out.num_sites == 8
+        assert out.lattice.matrix[2] == pytest.approx([0.0, 0.0, 18.0])
 
 
 class TestMakeSupercell:

@@ -49,6 +49,14 @@ def read_structure(content):
         "pbc": cell_pbc,
     }
 
+_AC_STAT_PREFIXES = (
+    ("   Reliable levels", "reliable"),
+    ("   Unreliable levels", "unreliable"),
+    ("   Multi-solution levels", "multi_solution"),
+    ("   Padé fallback", "pade_fallback"),
+)
+
+
 def parse_cp2k_output_simple(fstring):
     """ Parse CP2K output into a dictionary
     """
@@ -77,6 +85,22 @@ def parse_cp2k_output_simple(fstring):
     }
 
     for i_line, line in enumerate(lines):
+        if line.startswith(" CP2K| source code revision number:"):
+            result_dict["cp2k_revision"] = line.split()[-1]
+
+        ac_key = next((key for prefix, key in _AC_STAT_PREFIXES if line.startswith(prefix)), None)
+        if ac_key is not None:
+            # GW analytic-continuation statistics (CP2K >= 2026.2), e.g.
+            # "   Unreliable levels (*)       33063 / 34744    95.2 %"
+            m = re.search(r"(\d+)\s*/\s*(\d+)\s+([\d.]+)\s*%", line)
+            if m:
+                result_dict.setdefault("gw_ac_stats", {})[ac_key] = {
+                    "count": int(m.group(1)), "total": int(m.group(2)), "percent": float(m.group(3)),
+                }
+
+        if "G0W0 reorders the" in line:
+            result_dict["gw_reorders_occupied_levels"] = True
+
         if line.startswith(" CP2K| version string:"):
             cp2k_version = ' '.join(line.split()[3:])
             result_dict["cp2k_version"] = cp2k_version
@@ -325,13 +349,22 @@ _DAT_COORDS_RE = re.compile(_FLOAT_RE)
 
 
 def _level_tag(label):
-    """Map a column label from the xTP header to an energy-level name."""
+    """Map a column label from the xTP header to an energy-level name.
+
+    Only eigenvalue columns (``ϵ_nk^...``) are kept; self-energy/xc columns
+    (``Σ^c_nk``, ``Σ^x_nk``, ``v_nk^xc``) map to None.
+    """
     upper = label.upper()
+    if "^" not in upper or upper.startswith(("Σ", "V_")):
+        return None
     for needle, tag in (
         ("G0W0+SOC", "G0W0+SOC"),
         ("G0W0", "G0W0"),
         ("GW", "G0W0"),
+        ("DFT+SOC", "DFT+SOC"),
+        ("SCF+SOC", "DFT+SOC"),
         ("DFT", "DFT"),
+        ("SCF", "DFT"),
     ):
         if needle in upper:
             return tag
@@ -343,15 +376,21 @@ def read_bandstructure(content):
 
     Supports two formats:
 
-    1. CP2K xTP (GW) files like 'bandstructure_SCF_and_G0W0', consisting of
-       repeated blocks::
+    1. CP2K xTP (GW) files like 'bandstructure_SCF_and_G0W0' and
+       'bandstructure_DFT', consisting of repeated blocks::
 
-           kpoint:       1             coordinate:     0.0000    0.0000    0.0000
-               n           k   <epsilon>_nk^DFT (eV)  ...  <epsilon>_nk^G0W0 (eV)
-               1 (occ)     1         -75.519    ...       -86.246
+           kpoint:       1             coordinate:     0.0000    0.0000    0.0000    [spin: 1]
+           [spin: 1]
+           [analytic continuation: ...]
+               n           k   ϵ_nk^DFT (eV)  Σ^c_nk (eV) ...  ϵ_nk^G0W0 (eV)
+               1 (occ)     1         -68.311      5.784   ...       -78.116  *
 
-       The '^'-tagged header columns define the energy levels returned
-       (e.g. 'DFT', 'G0W0'); each data row is ``n (occ|vir) k <ncols floats>``.
+       The '^'-tagged eigenvalue header columns define the energy levels
+       returned (e.g. 'DFT', 'G0W0', 'DFT+SOC', 'G0W0+SOC'). A trailing
+       markers on a row ('*' = unreliable analytic continuation, 'm' =
+       multiple solutions, possibly both -> '*m'; CP2K >= 2026.2) are kept
+       in ``flags``. Other
+       non-row lines inside a block are informational and ignored.
 
     2. Standard CP2K '.dat' band files like 'aiida-BANDSTRUCTURE_1-1.dat'
        with '# KPOINT'/'# SET: .. SPIN: n' comments and one eigenvalue per
@@ -362,6 +401,9 @@ def read_bandstructure(content):
             - kpoints: (nkpoints x 3) array of fractional coordinates
             - kpoint_labels: list (empty strings; xTP files carry no labels)
             - eigenvalues: dict of {level_name: (nkpoints x nbands) array}
+            - flags: (nkpoints x nbands) array of row markers ('' when none);
+              present only for xTP files
+            - n_occupied: number of '(occ)' bands (xTP files), else None
             - units: str ("eV")
 
     Raises:
@@ -372,20 +414,42 @@ def read_bandstructure(content):
     kpoints = []
     kpoint_labels = []
     eigenvalues = {}
+    flags = []
+    n_occupied = None
 
     level_columns = []
     n_value_cols = 0
     pending = {}
+    pending_flags = []
+    pending_occ = 0
     open_kpt = False
+    xtp_block = False
     current_spin = None
 
     def _flush():
-        nonlocal pending, open_kpt
+        nonlocal pending, pending_flags, pending_occ, open_kpt, n_occupied
         if not open_kpt:
             return
         for level, rows in pending.items():
             eigenvalues.setdefault(level, []).append(rows)
+        if xtp_block:
+            flags.append(pending_flags)
+            if n_occupied is None:
+                n_occupied = pending_occ
         pending = {}
+        pending_flags = []
+        pending_occ = 0
+        open_kpt = False
+
+    def _drop_open_kpoint():
+        nonlocal pending, pending_flags, pending_occ, open_kpt
+        pending = {}
+        pending_flags = []
+        pending_occ = 0
+        if kpoints:
+            kpoints.pop()
+        if kpoint_labels:
+            kpoint_labels.pop()
         open_kpt = False
 
     for raw_line in lines:
@@ -402,6 +466,7 @@ def read_bandstructure(content):
             kpoints.append(coords)
             kpoint_labels.append("")
             open_kpt = True
+            xtp_block = True
             continue
 
         if line_stripped.startswith("#"):
@@ -413,6 +478,7 @@ def read_bandstructure(content):
                     kpoints.append(coords)
                     kpoint_labels.append("")
                     open_kpt = True
+                    xtp_block = False
             else:
                 spin_match = _SPIN_RE.search(upper)
                 if spin_match is not None:
@@ -428,34 +494,39 @@ def read_bandstructure(content):
 
         band_match = _BAND_ROW_RE.match(line_stripped)
         if band_match is not None and open_kpt:
-            vals = [_safe_float(tok) for tok in band_match.group(4).split()]
+            value_tokens = band_match.group(4).split()
+            # Trailing markers ('*', 'm', or both) follow the n_value_cols numbers.
+            markers = value_tokens[n_value_cols:]
+            if markers and all(_safe_float(tok) is None for tok in markers):
+                value_tokens = value_tokens[:n_value_cols]
+            else:
+                markers = []
+            marker = "".join(markers)
+            vals = [_safe_float(tok) for tok in value_tokens]
             if len(vals) != n_value_cols:
                 raise ValueError(
                     f"Band row has {len(vals)} value(s), expected {n_value_cols}: "
                     f"'{line_stripped}'"
                 )
             if any(v is None for v in vals):
-                pending.clear()
-                if kpoints:
-                    kpoints.pop()
-                if kpoint_labels:
-                    kpoint_labels.pop()
-                open_kpt = False
+                _drop_open_kpoint()
                 continue
             for tag, val in zip(level_columns, vals):
                 if tag is not None:
                     pending.setdefault(tag, []).append(val)
+            pending_flags.append(marker)
+            if band_match.group(2) == "occ":
+                pending_occ += 1
+            continue
+
+        if open_kpt and xtp_block:
+            # 'spin: 1', 'analytic continuation: ...' and similar info lines
             continue
 
         if open_kpt:
             vals = [_safe_float(tok) for tok in tokens]
             if any(v is None for v in vals):
-                pending.clear()
-                if kpoints:
-                    kpoints.pop()
-                if kpoint_labels:
-                    kpoint_labels.pop()
-                open_kpt = False
+                _drop_open_kpoint()
                 continue
             if vals:
                 level = current_spin or "default"
@@ -466,11 +537,41 @@ def read_bandstructure(content):
     for level, rows in eigenvalues.items():
         eigenvalues[level] = np.array(rows, dtype=np.float64)
 
-    return {
+    result = {
         "kpoints": np.array(kpoints, dtype=np.float64),
         "kpoint_labels": kpoint_labels,
         "eigenvalues": eigenvalues,
+        "n_occupied": n_occupied,
         "units": "eV",
+    }
+    if flags:
+        result["flags"] = np.array(flags, dtype=object)
+    return result
+
+
+def band_edge_flags(eigenvalues, flags, n_occupied):
+    """Return VBM/CBM info and the AC reliability markers at the band edges.
+
+    Args:
+        eigenvalues: (nk x nb) array for one level (e.g. G0W0).
+        flags: (nk x nb) array of row markers from :func:`read_bandstructure`.
+        n_occupied: number of occupied bands.
+    """
+    ev = np.asarray(eigenvalues)
+    if n_occupied is None or not 0 < n_occupied < ev.shape[1]:
+        return None
+    k_vbm = int(np.argmax(ev[:, n_occupied - 1]))
+    k_cbm = int(np.argmin(ev[:, n_occupied]))
+    vbm_flag = str(flags[k_vbm, n_occupied - 1]) if flags is not None else ""
+    cbm_flag = str(flags[k_cbm, n_occupied]) if flags is not None else ""
+    return {
+        "vbm": float(ev[k_vbm, n_occupied - 1]),
+        "cbm": float(ev[k_cbm, n_occupied]),
+        "k_index_vbm": k_vbm,
+        "k_index_cbm": k_cbm,
+        "vbm_flag": vbm_flag,
+        "cbm_flag": cbm_flag,
+        "edges_reliable": "*" not in vbm_flag + cbm_flag and "m" not in vbm_flag + cbm_flag,
     }
 
 

@@ -1,10 +1,12 @@
-# GW protocol for 2D materials with CP2K
-# Uses QUICKSTEP (GPW) with augmented basis sets and RI auxiliary basis
+# GW protocol for 2D materials with CP2K >= 2026.2 (periodic RI-RS GW, AUTO_RI).
+# Layout: layer in the XY plane, vacuum along Z (CELL/POISSON PERIODIC XY, analytic 2D Poisson).
+# Values here are defaults; everything set in config.toml [gw] wins (see Cp2kBuilder.build_gw_inputs).
+# Mirrors the validated benchmark input gw_benchmark_2d_20261201 (otus, CP2K rev d002a77).
 basis_pseudo: aug-dzvp-pbe-gth.yml
 
 gw:
-  kpoints_distance: 0.3
-  kpoints_w_distance: 0.3
+  # Default k-mesh density (1/Å, incl. 2π) -> 16x16x1 for MoS2/WSe2. KPOINTS_W defaults to the same mesh.
+  kpoints_distance: 0.145
   GLOBAL:
     PROJECT: aiida
     RUN_TYPE: ENERGY
@@ -15,36 +17,39 @@ gw:
       SORT_BASIS: EXP
       CHARGE: 0
       QS:
-        METHOD: GAPW
+        METHOD: GPW
         EPS_DEFAULT: 1.0E-12
         EPS_PGF_ORB: 1.0E-12
       SCF:
         SCF_GUESS: ATOMIC
+        EPS_SCF: 1.0E-9
         MAX_SCF: 500
+        ADDED_MOS: -1
         PRINT:
           RESTART:
             _: "ON"
-        ADDED_MOS: -1
         MIXING:
           METHOD: BROYDEN_MIXING
           ALPHA: 0.1
           BETA: 1.5
           NBROYDEN: 8
       POISSON:
-        PERIODIC: XYZ
-        POISSON_SOLVER: PERIODIC
+        PERIODIC: XY
+        POISSON_SOLVER: ANALYTIC
       XC:
         XC_FUNCTIONAL:
           _: PBE
     PROPERTIES:
       BANDSTRUCTURE:
         DOS: {}
-        SOC: {}  
+        SOC: {}
         GW:
           NUM_TIME_FREQ_POINTS: 30
-          EPS_FILTER: 1.0E-8
-          CUTOFF_RADIUS_RI: 7.0
-          REGULARIZATION_RI: 0.01
+          AUTO_RI:
+            RI_AO_RATIO: 4
+          RI_RS:
+            GRID_OPTIMIZATION:
+              RS_AO_RATIO: 10
     SUBSYS:
       CELL:
-        PERIODIC: XZ
+        PERIODIC: XY

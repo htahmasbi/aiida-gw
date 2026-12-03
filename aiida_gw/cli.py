@@ -175,7 +175,7 @@ def _detect_supported_elements(config: ProjectConfig) -> set[str] | None:
 
         supported = get_supported_elements(
             config.gw.basis_set_file,
-            config.gw.ri_basis_set_file,
+            None if config.gw.auto_ri else config.gw.ri_basis_set_file,
             config.gw.potential_file,
             orb_basis=config.gw.orb_basis,
             accuracy_target=config.gw.ri_basis_accuracy_target,

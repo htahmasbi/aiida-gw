@@ -1,0 +1,48 @@
+ CP2K| version string:                 CP2K version 2026.2 (Development Version)
+ CP2K| source code revision number:                                      d002a77
+ GLOBAL| Run type                                                         ENERGY
+
+ GW Nevanlinna, accuracy for 7 fit windows:
+   Reliable levels                                        1681 / 34744     4.8 %
+   Unreliable levels (*)                                 33063 / 34744    95.2 %
+   Multi-solution levels (m)                                 0 / 34744     0.0 %
+   Padé fallback of the full-frequency fit               31795 / 34744    91.5 %
+
+ *** WARNING in post_scf_bandstructure_utils.F:3867 :: G0W0 reorders the  ***
+ *** occupied levels: the SCF valence band maximum (SCF HOMO) is level 13 ***
+ *** at k-point 257, whereas the G0W0 valence band maximum (G0W0 HOMO) is ***
+ *** level 13 at k-point 306. The SCF and G0W0 band edges printed below   ***
+ *** therefore belong to different orbitals; see the eigenvalues in the   ***
+ *** file bandstructure_SCF_and_G0W0.                                     ***
+
+
+ SOC requested, SOC energy window occ (eV):                            no window
+ SOC requested, SOC energy window virt (eV):                           no window
+ SOC diagonalization truncated (SOC_DIAG_OCC/VIRT):                           no
+ 
+ SCF valence band maximum (eV):                                           -5.882
+ SCF conduction band minimum (eV):                                        -4.198
+ SCF indirect band gap (eV):                                               1.685
+ SCF direct band gap (eV):                                                 1.701
+ 
+ SCF+SOC valence band maximum (eV):                                       -5.825
+ SCF+SOC conduction band minimum (eV):                                    -4.204
+ SCF+SOC indirect band gap (eV):                                           1.621
+ SCF+SOC direct band gap (eV):                                             1.621
+ 
+ G0W0 valence band maximum (eV):                                          -5.862
+ G0W0 conduction band minimum (eV):                                       -3.391
+ G0W0 indirect band gap (eV):                                              2.471
+ G0W0 direct band gap (eV):                                                2.471
+ 
+ Hartree-Fock with SCF orbitals valence band maximum (eV):                -6.414
+ Hartree-Fock with SCF orbitals conduction band minimum (eV)              -0.109
+ Hartree-Fock with SCF orbitals indirect band gap (eV):                    6.304
+ Hartree-Fock with SCF orbitals direct band gap (eV):                      6.304
+ 
+ G0W0+SOC valence band maximum (eV):                                      -5.788
+ G0W0+SOC conduction band minimum (eV):                                   -3.397
+ G0W0+SOC indirect band gap (eV):                                          2.391
+ G0W0+SOC direct band gap (eV):                                            2.391
+
+ ENERGY| Total FORCE_EVAL ( QS ) energy [hartree]            -88.762214071948279

@@ -24,39 +24,33 @@ def _center_slab(structure: Structure, axis: int = 1) -> Structure:
     return result
 
 
-def rotate_xy_to_xz(structure: Structure, vacuum: float = 20.0) -> Structure:
-    """Rotate from XY plane (Z vacuum) to XZ plane (Y vacuum).
+def set_vacuum_z(structure: Structure, vacuum: float = 20.0) -> Structure:
+    """Return the 2D layer in the XY plane with a cell of length *vacuum* along Z.
 
-    Mapping: x_new = x_old, y_new = z_old, z_new = y_old.
-    Atoms are centered in the new vacuum gap.
+    In-plane vectors ``a``/``b`` keep their x/y components; ``c`` becomes
+    ``[0, 0, vacuum]``. Atoms are centered along Z. This is the orientation
+    required by periodic RI-RS GW in CP2K (``PERIODIC XY``).
     """
     old_lattice = structure.lattice.matrix
+    a_old, b_old = old_lattice[0], old_lattice[1]
+    if abs(a_old[2]) > 1e-3 or abs(b_old[2]) > 1e-3:
+        logger.warning(
+            "In-plane lattice vectors have z components (a_z=%.4f, b_z=%.4f); they are dropped.",
+            a_old[2], b_old[2],
+        )
 
-    a_old = old_lattice[0]
-    b_old = old_lattice[1]
-
-    a_new = [a_old[0], 0.0, a_old[1]]
-    b_new = [0.0, vacuum, 0.0]
-    c_new = [b_old[0], 0.0, b_old[1]]
-
-    new_lattice = Lattice([a_new, b_new, c_new])
-
-    species = []
-    coords = []
-    for site in structure:
-        x, y, z = site.coords
-        species.append(site.species)
-        coords.append([x, z, y])
-
+    new_lattice = Lattice([
+        [a_old[0], a_old[1], 0.0],
+        [b_old[0], b_old[1], 0.0],
+        [0.0, 0.0, vacuum],
+    ])
     result = Structure(
         lattice=new_lattice,
-        species=species,
-        coords=coords,
+        species=[site.species for site in structure],
+        coords=[site.coords for site in structure],
         coords_are_cartesian=True,
     )
-
-    result = _center_slab(result, axis=1)
-    return result
+    return _center_slab(result, axis=2)
 
 
 def make_supercell(structure: Structure, scaling: list[int]) -> Structure:
@@ -71,8 +65,7 @@ def prepare_2d_structure(
     vacuum: float = 20.0,
     supercell: list[int] | None = None,
 ) -> Structure:
-    """Prepare a 2D structure for GW: supercell, rotate to XZ, add Y vacuum."""
+    """Prepare a 2D structure for GW: supercell, layer in XY, cell length *vacuum* along Z."""
     if supercell:
         structure = make_supercell(structure, supercell)
-    structure = rotate_xy_to_xz(structure, vacuum=vacuum)
-    return structure
+    return set_vacuum_z(structure, vacuum=vacuum)

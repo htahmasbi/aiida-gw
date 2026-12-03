@@ -23,7 +23,7 @@ def get_kpoints(kpoints_distance: float | None, structure: StructureData) -> Kpo
     """Compute KpointsData from a target k-point distance using the structure cell."""
     if kpoints_distance is None:
         return None
-    KpointsData = DataFactory("array.kpoints")
+    KpointsData = DataFactory("core.array.kpoints")
     mesh = KpointsData()
     mesh.set_cell_from_structure(structure)
     mesh.set_kpoints_mesh_from_density(distance=kpoints_distance)
@@ -121,11 +121,11 @@ def get_kinds_section_qs(
                 pot = _resolve_potential_for_element(symbol, gw_config, xc_functional=xc_functional) if resolve_from_files else pseudo_data.get(symbol)
             ri = elem_override.ri_basis
             if ri is None:
-                ri = _resolve_ri_for_element(symbol, gw_config) if resolve_from_files else None
+                ri = _resolve_ri_for_element(symbol, gw_config) if resolve_from_files and not gw_config.auto_ri else None
         elif resolve_from_files:
             orb = _resolve_orbital_for_element(symbol, gw_config) or basis_data.get(symbol)
             pot = _resolve_potential_for_element(symbol, gw_config, xc_functional=xc_functional) or pseudo_data.get(symbol)
-            ri = _resolve_ri_for_element(symbol, gw_config) if gw_config else None
+            ri = None if gw_config.auto_ri else _resolve_ri_for_element(symbol, gw_config)
         else:
             orb = basis_data.get(symbol)
             pot = pseudo_data.get(symbol)
@@ -143,7 +143,9 @@ def get_kinds_section_qs(
             "BASIS_SET ORB": orb,
             "POTENTIAL": pot,
         }
-        if ri:
+        # With AUTO_RI, CP2K builds the RI basis itself; an RI_AUX kind would be ignored at
+        # best, so it is never written.
+        if ri and not (gw_config is not None and gw_config.auto_ri):
             kind["BASIS_SET RI_AUX"] = ri
         kinds.append(kind)
     return {"FORCE_EVAL": {"SUBSYS": {"KIND": kinds}}}
@@ -257,6 +259,14 @@ def get_file_section_qs() -> dict:
     return files
 
 
+def basis_set_files(gw_cfg) -> list[str]:
+    """Configured basis set files CP2K needs: the RI file is only needed without AUTO_RI."""
+    files = [gw_cfg.basis_set_file]
+    if not gw_cfg.auto_ri:
+        files.append(gw_cfg.ri_basis_set_file)
+    return [f for f in files if f]
+
+
 def get_config_file_section(gw_cfg) -> dict:
     """Get CP2K ``file`` inputs for the basis/potential files configured in the project.
 
@@ -269,7 +279,7 @@ def get_config_file_section(gw_cfg) -> dict:
     A configured path that cannot be read locally is not shipped: the caller keeps the
     value as configured and CP2K reads it on the cluster directly.
     """
-    configured = [p for p in (gw_cfg.basis_set_file, gw_cfg.ri_basis_set_file, gw_cfg.potential_file) if p]
+    configured = [*basis_set_files(gw_cfg), *([gw_cfg.potential_file] if gw_cfg.potential_file else [])]
     if not configured:
         return get_file_section_qs()
 
@@ -319,6 +329,15 @@ def _force_periodic_mesh(kp_obj: KpointsData, periodic: str) -> None:
         changed = True
     if changed:
         kp_obj.set_kpoints_mesh(kmesh)
+
+
+def _scf_mesh(params: dict) -> list[int] | None:
+    """Return the Monkhorst-Pack mesh written to FORCE_EVAL/DFT/KPOINTS/SCHEME, if any."""
+    scheme = params.get("FORCE_EVAL", {}).get("DFT", {}).get("KPOINTS", {}).get("SCHEME", "")
+    tokens = str(scheme).split()
+    if len(tokens) == 4 and tokens[0].upper() == "MONKHORST-PACK":
+        return [int(t) for t in tokens[1:]]
+    return None
 
 
 def get_cutoff_sirius(atom_data: dict, structure, relax_factor: float | None = None) -> tuple[int, int]:
@@ -402,13 +421,24 @@ _INPLANE_PATHS: dict[str, list[tuple[str, float, float, float]]] = {
 def _classify_2d_lattice(structure) -> str:
     """Classify 2D Bravais lattice from a prepared structure.
 
-    Assumes XZ orientation (Y = vacuum). Uses cell[0] (A) and cell[2] (C)
-    as in-plane vectors; cell[1] (B) is the vacuum direction.
+    Assumes XY orientation (Z = vacuum): cell[0] (A) and cell[1] (B) are the
+    in-plane vectors.
     """
     import numpy as np
 
     matrix = np.array(structure.cell)
-    return _classify_from_vectors(matrix[0], matrix[2])
+    return _classify_from_vectors(matrix[0], matrix[1])
+
+
+def _inplane_angle(structure) -> float:
+    """Angle (degrees) between the in-plane vectors A and B of a prepared XY structure."""
+    import math
+
+    import numpy as np
+
+    a_vec, b_vec = np.array(structure.cell)[:2]
+    cos_gamma = float(np.dot(a_vec, b_vec) / (np.linalg.norm(a_vec) * np.linalg.norm(b_vec)))
+    return math.degrees(math.acos(max(-1.0, min(1.0, cos_gamma))))
 
 
 def _classify_from_vectors(a_vec, b_vec) -> str:
@@ -476,8 +506,12 @@ def get_bandstructure_path(structure, original_pmg_structure=None) -> list[str]:
     else:
         lattice = _classify_2d_lattice(structure)
     path = _INPLANE_PATHS.get(lattice, _INPLANE_PATHS["oblique"])
+    if lattice == "hexagonal" and _inplane_angle(structure) < 90.0:
+        # (1/3, 1/3) is K only for a 120 deg cell; for a 60 deg cell K is (1/3, 2/3).
+        path = [("K", 1 / 3, 2 / 3, 0.0) if p[0] == "K" else p for p in path]
+    # Coordinates in units of the reciprocal vectors (UNITS B_VECTOR); b3 is the vacuum direction.
     return [
-        f"{label}  {k0:f}  {k2:f}  {k1:f}"
+        f"{label}  {k0:f}  {k1:f}  {k2:f}"
         for label, k0, k1, k2 in path
     ]
 
@@ -510,7 +544,7 @@ class Cp2kBuilder:
 
                 supported = get_supported_elements(
                     self.config.gw.basis_set_file,
-                    self.config.gw.ri_basis_set_file,
+                    None if self.config.gw.auto_ri else self.config.gw.ri_basis_set_file,
                     self.config.gw.potential_file,
                     orb_basis=self.config.gw.orb_basis,
                     accuracy_target=self.config.gw.ri_basis_accuracy_target,
@@ -619,11 +653,10 @@ class Cp2kBuilder:
             file_list = dft["BASIS_SET_FILE_NAME"]
             if not isinstance(file_list, list):
                 file_list = [file_list]
-            for cfg_path in (gw_cfg.basis_set_file, gw_cfg.ri_basis_set_file):
-                if cfg_path:
-                    name = shipped_file_name(cfg_path, shipped)
-                    if name not in file_list:
-                        file_list.append(name)
+            for cfg_path in basis_set_files(gw_cfg):
+                name = shipped_file_name(cfg_path, shipped)
+                if name not in file_list:
+                    file_list.append(name)
             dft["BASIS_SET_FILE_NAME"] = file_list
 
             if gw_cfg.potential_file:
@@ -636,6 +669,7 @@ class Cp2kBuilder:
             # Set QS defaults from config — only when explicitly configured;
             # otherwise the protocol YAML value stands.
             qs = dft.setdefault("QS", {})
+            qs["METHOD"] = self.config.gw.qs_method
             if self.config.gw.eps_default is not None:
                 qs["EPS_DEFAULT"] = self.config.gw.eps_default
             if self.config.gw.eps_pgf_orb is not None:
@@ -721,6 +755,8 @@ class Cp2kBuilder:
             # Custom-named GW outputs (alternative to aiida-* naming)
             "bandstructure_SCF_and_G0W0",
             "bandstructure_SCF_and_G0W0_plus_SOC",
+            "bandstructure_DFT",
+            "bandstructure_DFT_plus_SOC",
             "DOS_PDOS_SCF.out",
             "DOS_PDOS_G0W0.out",
             "DOS_PDOS_SCF_SOC.out",
@@ -785,49 +821,83 @@ class Cp2kBuilder:
 
         periodic = self.config.gw.cell_periodic
 
-        if kpoints_w_mesh is not None:
-            kpoints_w = kpoints_w_mesh
+        # KPOINTS_W priority: explicit mesh > kpoints_w_distance (arg/config/protocol) >
+        # config kpoints_w_mesh > the DFT k-mesh actually used (as in the benchmark inputs).
+        if kpoints_w_distance is None:
+            kpoints_w_distance = params.pop("kpoints_w_distance", None)
         else:
-            if kpoints_w_distance is None:
-                kpoints_w_distance = params.pop("kpoints_w_distance", None)
-            else:
-                params.pop("kpoints_w_distance", None)
-            if kpoints_w_distance is not None:
-                kw_kp = get_kpoints(kpoints_w_distance, structure)
-                if kw_kp is not None:
-                    _force_periodic_mesh(kw_kp, periodic)
-                    kpoints_w, _ = kw_kp.get_kpoints_mesh()
-                    kpoints_w = list(kpoints_w)
-                else:
-                    kpoints_w = gw_config.kpoints_w_mesh or gw_config.kpoints_mesh
-            else:
-                kpoints_w = gw_config.kpoints_w_mesh or gw_config.kpoints_mesh
+            params.pop("kpoints_w_distance", None)
+        if kpoints_w_mesh is not None:
+            kpoints_w = list(kpoints_w_mesh)
+        elif kpoints_w_distance is not None:
+            kw_kp = get_kpoints(kpoints_w_distance, structure)
+            _force_periodic_mesh(kw_kp, periodic)
+            kpoints_w = list(kw_kp.get_kpoints_mesh()[0])
+        elif gw_config.kpoints_w_mesh is not None:
+            kpoints_w = list(gw_config.kpoints_w_mesh)
+        else:
+            kpoints_w = _scf_mesh(params)
 
         # Non-positive values mean "skip KPOINTS_W" (let CP2K use its default)
         if kpoints_w is not None and any(k <= 0 for k in kpoints_w):
             kpoints_w = None
 
-        bs_path = params.setdefault("FORCE_EVAL", {}).setdefault("PROPERTIES", {}).setdefault("BANDSTRUCTURE", {})
-        gw_sec = bs_path.setdefault("GW", {})
+        bs_sec = params.setdefault("FORCE_EVAL", {}).setdefault("PROPERTIES", {}).setdefault("BANDSTRUCTURE", {})
+        gw_sec = bs_sec.setdefault("GW", {})
         if kpoints_w is not None:
             gw_sec["KPOINTS_W"] = " ".join(str(k) for k in kpoints_w)
 
-        # Generate bandstructure path (use pre-computed or auto-detect)
-        bs_path.setdefault("DOS", {})
-        bs_path.setdefault("BANDSTRUCTURE_PATH", {})
-        bs_path["BANDSTRUCTURE_PATH"]["NPOINTS"] = gw_config.bs_npoints
-        bs_path["BANDSTRUCTURE_PATH"]["UNITS"] = "B_VECTOR"
-        if bandstructure_path is not None:
-            bs_path["BANDSTRUCTURE_PATH"]["SPECIAL_POINT"] = bandstructure_path
+        if gw_config.dos:
+            bs_sec.setdefault("DOS", {})
         else:
-            bs_path["BANDSTRUCTURE_PATH"]["SPECIAL_POINT"] = get_bandstructure_path(structure)
+            bs_sec.pop("DOS", None)
+        if gw_config.soc:
+            bs_sec.setdefault("SOC", {})
+        else:
+            bs_sec.pop("SOC", None)
 
-        # Set GW-specific numerical params from config (config wins over protocol)
-        gw_sec["NUM_TIME_FREQ_POINTS"] = gw_config.num_time_freq
-        gw_sec["MEMORY_PER_PROC"] = gw_config.memory_per_proc
-        gw_sec["EPS_FILTER"] = gw_config.eps_filter
-        gw_sec["CUTOFF_RADIUS_RI"] = gw_config.cutoff_radius_ri
-        gw_sec["REGULARIZATION_RI"] = gw_config.regularization_ri
+        # Bandstructure path (pre-computed from the original structure, or auto-detected)
+        bs_path = bs_sec.setdefault("BANDSTRUCTURE_PATH", {})
+        bs_path["NPOINTS"] = gw_config.bs_npoints
+        bs_path["UNITS"] = "B_VECTOR"
+        bs_path["SPECIAL_POINT"] = (
+            bandstructure_path if bandstructure_path is not None else get_bandstructure_path(structure)
+        )
+
+        # GW numerical parameters: config wins over protocol; None = keyword not written
+        # (CP2K default applies, and any protocol value is removed so config.toml is authoritative).
+        optional = {
+            "NUM_TIME_FREQ_POINTS": gw_config.num_time_freq,
+            "MEMORY_PER_PROC": gw_config.memory_per_proc,
+            "EPS_FILTER": gw_config.eps_filter,
+            "REGULARIZATION_RI": gw_config.regularization_ri,
+            "CUTOFF_RADIUS_RI": gw_config.cutoff_radius_ri,
+        }
+        for key, value in optional.items():
+            if value is None:
+                gw_sec.pop(key, None)
+            else:
+                gw_sec[key] = value
+
+        # RI-RS + AUTO_RI + grid optimization (CP2K >= 2026.2 periodic GW)
+        if gw_config.ri_rs:
+            ri_rs = gw_sec.setdefault("RI_RS", {})
+            if gw_config.rs_ao_ratio is not None:
+                ri_rs.setdefault("GRID_OPTIMIZATION", {})["RS_AO_RATIO"] = gw_config.rs_ao_ratio
+            else:
+                ri_rs.pop("GRID_OPTIMIZATION", None)
+            if gw_config.ri_ao_ratio is not None:
+                gw_sec.setdefault("AUTO_RI", {})["RI_AO_RATIO"] = gw_config.ri_ao_ratio
+            else:
+                gw_sec.pop("AUTO_RI", None)
+        else:
+            gw_sec.pop("RI_RS", None)
+            gw_sec.pop("AUTO_RI", None)
+
+        if gw_config.gw_extra:
+            dict_merge(gw_sec, copy.deepcopy(gw_config.gw_extra))
+        if gw_config.input_overrides:
+            dict_merge(params, copy.deepcopy(gw_config.input_overrides))
 
         _strip_invalid_keys(params)
         builder.cp2k.parameters = Dict(dict=params)

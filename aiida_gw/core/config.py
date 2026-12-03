@@ -6,7 +6,7 @@ import threading
 from pathlib import Path
 from typing import Any
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings
 
 logger = logging.getLogger(__name__)
@@ -171,16 +171,20 @@ class GwConfig(BaseModel):
         description="Target k-point mesh density (1/Å) for GW correction (KPOINTS_W). Overrides protocol kpoints_w_distance.",
     )
     periodic: str = Field(
-        default="XZ",
+        default="XY",
         description="Periodicity for the Poisson solver (DFT.POISSON.PERIODIC). "
-        "Typically \"XZ\" for 2D materials with vacuum in Y, or \"XYZ\" for bulk.",
+        "\"XY\" for 2D materials (vacuum along Z), \"XYZ\" for bulk.",
     )
     cell_periodic: str = Field(
-        default="XZ",
-        description="Cell periodicity (SUBSYS.CELL.PERIODIC). "
-        "Typically \"XZ\" for 2D materials with vacuum in Y.",
+        default="XY",
+        description="Cell periodicity (SUBSYS.CELL.PERIODIC). RI-RS GW in CP2K >= 2026.2 "
+        "requires \"XY\" (2D, vacuum along Z) or \"XYZ\".",
     )
-    poisson_solver: str = Field(default="PERIODIC")
+    poisson_solver: str = Field(
+        default="ANALYTIC",
+        description="DFT.POISSON.POISSON_SOLVER. \"ANALYTIC\" for 2D slabs with PERIODIC XY.",
+    )
+    qs_method: str = Field(default="GPW", description="QS.METHOD (GPW or GAPW).")
     cutoff: int = Field(default=600, ge=50)
     rel_cutoff: int = Field(default=100, ge=0)
     eps_default: float | None = Field(
@@ -211,15 +215,48 @@ class GwConfig(BaseModel):
         default=None,
         description="MIXING.NBROYDEN override. When None, the protocol YAML value is used.",
     )
-    num_time_freq: int = Field(default=20, ge=1)
-    memory_per_proc: int = Field(
-        default=8,
-        ge=1,
-        description="Memory per MPI process for the GW run, in GB. Set to node_memory / MPI_per_node (e.g. 1000/128 ≈ 8). Too large = no parallelization, OOM. Too small = poor performance.",
+    # --- GW section (&PROPERTIES/&BANDSTRUCTURE/&GW). None = not written, CP2K default applies.
+    num_time_freq: int = Field(default=30, ge=1, description="GW.NUM_TIME_FREQ_POINTS")
+    memory_per_proc: float | None = Field(
+        default=None,
+        gt=0,
+        description="GW.MEMORY_PER_PROC in GB. None lets CP2K detect the available memory per rank.",
     )
-    eps_filter: float = Field(default=1.0e-6, gt=0)
-    cutoff_radius_ri: int = Field(default=5, ge=1)
-    regularization_ri: float = Field(default=0.01, gt=0)
+    eps_filter: float | None = Field(default=None, gt=0, description="GW.EPS_FILTER (CP2K default 1e-8).")
+    regularization_ri: float | None = Field(
+        default=None,
+        gt=0,
+        description="GW.REGULARIZATION_RI (CP2K default 1e-4 for periodic RI-RS GW).",
+    )
+    cutoff_radius_ri: float | None = Field(
+        default=None,
+        gt=0,
+        description="GW.CUTOFF_RADIUS_RI (Å). Not used by periodic RI-RS GW; kept for non-RI-RS runs.",
+    )
+    ri_rs: bool = Field(default=True, description="Enable &RI_RS (real-space RI); required by AUTO_RI.")
+    ri_ao_ratio: float | None = Field(
+        default=4.0,
+        gt=0,
+        description="AUTO_RI.RI_AO_RATIO. When set, CP2K optimizes the RI basis itself and no "
+        "RI_AUX basis file/kinds are used. None disables AUTO_RI (RI_AUX from ri_basis_set_file).",
+    )
+    rs_ao_ratio: float | None = Field(
+        default=10.0,
+        gt=0,
+        description="RI_RS.GRID_OPTIMIZATION.RS_AO_RATIO. None disables grid optimization.",
+    )
+    gw_extra: dict[str, Any] = Field(
+        default_factory=dict,
+        description="Extra CP2K keywords/subsections merged verbatim into &GW, e.g. "
+        "{ANALYTIC_CONTINUATION = \"PADE\", RI_RS = {TIKHONOV = 1e-4}}.",
+    )
+    input_overrides: dict[str, Any] = Field(
+        default_factory=dict,
+        description="CP2K input dict merged last into the full input (keys as in the protocol YAML, "
+        "e.g. {FORCE_EVAL = {DFT = {SCF = {EPS_SCF = 1e-9}}}}).",
+    )
+    dos: bool = Field(default=True, description="Write &BANDSTRUCTURE/&DOS (DOS_PDOS_*.out files).")
+    soc: bool = Field(default=True, description="Write &BANDSTRUCTURE/&SOC (needs SOC potentials).")
     vacuum: float = Field(default=20.0, ge=5.0)
     supercell: list[int] = Field(default_factory=lambda: [3, 3, 1])
     bs_npoints: int = Field(default=20, ge=1)
@@ -267,6 +304,28 @@ class GwConfig(BaseModel):
         "'E_DENSITY_CUBE' (total charge density, large). "
         "Empty list disables all cube output.",
     )
+
+    @field_validator("periodic", "cell_periodic", "poisson_solver", "qs_method")
+    @classmethod
+    def _upper(cls, v: str) -> str:
+        return v.upper()
+
+    @property
+    def auto_ri(self) -> bool:
+        """True when CP2K generates the RI basis itself (no RI_AUX kinds / RI file needed)."""
+        return self.ri_rs and self.ri_ao_ratio is not None
+
+    @model_validator(mode="after")
+    def _check_ri_rs(self) -> "GwConfig":
+        if not self.ri_rs:
+            if self.ri_ao_ratio is not None or self.rs_ao_ratio is not None:
+                raise ValueError("ri_ao_ratio (AUTO_RI) and rs_ao_ratio (GRID_OPTIMIZATION) require ri_rs = true")
+        elif self.cell_periodic not in ("XY", "XYZ"):
+            raise ValueError(
+                f"cell_periodic = {self.cell_periodic!r}: periodic RI-RS GW in CP2K requires 'XY' "
+                "(2D, vacuum along Z) or 'XYZ'"
+            )
+        return self
 
 
 class ProjectConfig(BaseSettings):

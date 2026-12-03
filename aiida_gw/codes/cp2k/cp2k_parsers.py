@@ -19,6 +19,7 @@ from aiida_gw.codes.cp2k.parsers import (
     read_lattice_parameters,
     read_bandstructure,
     read_dos_pdos,
+    band_edge_flags,
 )
 
 StructureData = DataFactory("structure")
@@ -213,8 +214,12 @@ class Cp2kEFSParser(Cp2kBaseParser):
         bandstructure_files = {
             "bandstructure_SCF_and_G0W0": "g0w0",
             "bandstructure_SCF_and_G0W0_plus_SOC": "g0w0_soc",
+            "bandstructure_DFT": "dft",
+            "bandstructure_DFT_plus_SOC": "dft_soc",
             "aiida-BANDSTRUCTURE_1-1.dat": "kpoints",
         }
+        # Level whose band edges are checked for analytic-continuation markers ('*'/'m').
+        edge_levels = {"g0w0": "G0W0", "g0w0_soc": "G0W0+SOC"}
         for fname, key in bandstructure_files.items():
             if fname in available:
                 try:
@@ -237,6 +242,25 @@ class Cp2kEFSParser(Cp2kBaseParser):
                 }
                 for level_name, eigenvalues in bs_data["eigenvalues"].items():
                     result_dict[f"bandstructure_{key}"][f"eigenvalues_{level_name}"] = eigenvalues.tolist()
+                if bs_data.get("n_occupied") is not None:
+                    result_dict[f"bandstructure_{key}"]["n_occupied"] = bs_data["n_occupied"]
+                flags = bs_data.get("flags")
+                if flags is not None:
+                    result_dict[f"bandstructure_{key}"]["n_levels_unreliable"] = int(
+                        sum(1 for f in flags.ravel() if "*" in f)
+                    )
+                    result_dict[f"bandstructure_{key}"]["n_levels_multisolution"] = int(
+                        sum(1 for f in flags.ravel() if "m" in f)
+                    )
+                level = edge_levels.get(key)
+                if level in bs_data["eigenvalues"]:
+                    try:
+                        edges = band_edge_flags(bs_data["eigenvalues"][level], flags, bs_data.get("n_occupied"))
+                    except Exception as exc:
+                        self.logger.warning("Could not determine band edges from '%s': %s", fname, exc)
+                        edges = None
+                    if edges is not None:
+                        result_dict[f"{key}_band_edges"] = edges
                 self.logger.info("Parsed %s bandstructure data", fname)
 
         eigenvalue_files = [

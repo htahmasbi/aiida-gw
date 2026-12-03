@@ -6,6 +6,8 @@
 
 AiiDA plugin for CP2K GW workflows targeting 2D materials.
 
+Requires CP2K >= 2026.2 (periodic RI-RS GW with `AUTO_RI`; validated with revision `d002a77`). 2D layers are placed in the XY plane with vacuum along Z.
+
 Forked from [aiida-datagen](https://github.com/hmhoseini/aiida-datagen), refactored to focus on GW calculations with CP2K only.
 
 ## Installation
@@ -39,14 +41,20 @@ Create a `.env` file or set environment variables.
 | `GW__VACUUM` | `20` | Vacuum gap (Å) |
 | `GW__SUPERCELL` | *Optional* | Supercell dimensions ($x, y, z$) |
 | `GW__KPOINTS_MESH` | *Optional* | GW step K-point mesh |
-| `GW__KPOINTS_W_MESH` | *Optional* | GW KPOINTS_W mesh |
-| `GW__PERIODIC` | `XZ` | Poisson solver periodicity (e.g., `XZ` for 2D, `XYZ` for bulk) |
-| `GW__CELL_PERIODIC` | `XZ` | Cell periodicity (typically `XZ` for 2D with vacuum in Y) |
+| `GW__KPOINTS_W_MESH` | *Optional* | GW KPOINTS_W mesh (default: same as the DFT k-mesh) |
+| `GW__PERIODIC` | `XY` | Poisson solver periodicity (`XY` for 2D with vacuum along Z, `XYZ` for bulk) |
+| `GW__POISSON_SOLVER` | `ANALYTIC` | Poisson solver (`ANALYTIC` for 2D slabs) |
+| `GW__CELL_PERIODIC` | `XY` | Cell periodicity; periodic RI-RS GW requires `XY` or `XYZ` |
+| `GW__QS_METHOD` | `GPW` | `GPW` or `GAPW` |
+| `GW__RI_AO_RATIO` | `4` | `&AUTO_RI RI_AO_RATIO`; unset disables AUTO_RI (then `RI_AUX` from the RI basis file) |
+| `GW__RS_AO_RATIO` | `10` | `&RI_RS/&GRID_OPTIMIZATION RS_AO_RATIO` |
+| `GW__NUM_TIME_FREQ` | `30` | `NUM_TIME_FREQ_POINTS` |
+| `GW__GW_EXTRA` / `GW__INPUT_OVERRIDES` | `{}` | Raw CP2K keywords merged into `&GW` / the whole input |
 | **Files & Basis Sets** | | |
 | `GW__RESOLVE_FROM_FILES` | `True` | Automatically resolve orbital/potential/RI from data files |
 | `GW__ORB_BASIS` | `aug-SZV-MOLOPT-GTH-tier-1` or `-2` | Orbital basis set name |
 | `GW__BASIS_SET_FILE` | `BASIS_GTH_MOLOPT_AUG_for_excited_states` | Primary orbital basis set file (cluster path) |
-| `GW__RI_BASIS_SET_FILE` | `BASIS_GTH_MOLOPT_AUG_for_excited_states_RI` | RI basis set file (cluster path) |
+| `GW__RI_BASIS_SET_FILE` | `BASIS_GTH_MOLOPT_AUG_for_excited_states_RI` | RI basis set file; only used when AUTO_RI is off |
 | `GW__POTENTIAL_FILE` | `POTENTIAL_UZH` or `GTH_POTENTIALS` | Potential file (cluster path) |
 | `GW__RI_BASIS_ACCURACY_TARGET` | *Optional* | Numerical accuracy target for automated RI selection |
 | `GW__CUBE_FILES` | `["V_HARTREE_CUBE"]` | Write `V_HARTREE_CUBE`,`E_DENSITY_CUBE`, or other cube files |
@@ -70,12 +78,13 @@ potential_file = "/path/to/POTENTIAL_UZH"
 orb_basis = "aug-SZV-MOLOPT-GTH-tier-1"
 resolve_from_files = true
 ri_basis_accuracy_target = 1e-5
-kpoints_distance = 0.06
-kpoints_w_distance = 0.06
+kpoints_distance = 0.145   # 16x16x1 for MoS2; KPOINTS_W defaults to the same mesh
+ri_ao_ratio = 4
+rs_ao_ratio = 10
 vacuum = 20.0
-supercell = [2, 2, 1]
-periodic = "XZ"
-cell_periodic = "XZ"
+supercell = [1, 1, 1]
+periodic = "XY"
+cell_periodic = "XY"
 cube_files = ["V_HARTREE_CUBE", "E_DENSITY_CUBE"]  # empty [] to disable
 ```
 
@@ -152,7 +161,7 @@ aiida-gw/
 
 - **SinglePointWorkChain** — Single-point energy/force calculation using `Cp2kBaseWorkChain`
 - **RelaxWorkChain** — Geometry relaxation using `Cp2kBaseWorkChain`
-- **GwWorkChain** — GW calculation (SCF → GW) with structure preparation (vacuum, supercell)
+- **GwWorkChain** — GW calculation (SCF → G0W0 (+SOC) in one CP2K run) with structure preparation (vacuum, supercell)
 
 ## License
 

@@ -202,7 +202,7 @@ def _q_number(name: str) -> int:
 
 def get_supported_elements(
     basis_set_file: str | Path,
-    ri_basis_set_file: str | Path,
+    ri_basis_set_file: str | Path | None,
     potential_file: str | Path,
     orb_basis: str | None = None,
     accuracy_target: float | None = None,
@@ -215,18 +215,17 @@ def get_supported_elements(
     (orbital basis, RI auxiliary basis, and potential).  This prevents silent
     fallback to ``DEFAULT`` (orbital basis / potential) or a missing
     ``BASIS_SET RI_AUX`` in the generated input, both of which would fail the
-    run at runtime.
+    run at runtime. With ``ri_basis_set_file=None`` (AUTO_RI: CP2K builds the RI
+    basis itself) the RI basis is not required.
     """
-    elements = (
-        set(parse_cp2k_data_file(basis_set_file).keys())
-        & set(parse_cp2k_data_file(ri_basis_set_file).keys())
-        & set(parse_cp2k_data_file(potential_file).keys())
-    )
+    elements = set(parse_cp2k_data_file(basis_set_file).keys()) & set(parse_cp2k_data_file(potential_file).keys())
+    if ri_basis_set_file is not None:
+        elements &= set(parse_cp2k_data_file(ri_basis_set_file).keys())
     supported = set()
     for element in elements:
         if resolve_orbital_basis_name(basis_set_file, element, orb_basis=orb_basis) is None:
             continue
-        if resolve_ri_basis_name(
+        if ri_basis_set_file is not None and resolve_ri_basis_name(
             ri_basis_set_file,
             element,
             accuracy_target=accuracy_target,

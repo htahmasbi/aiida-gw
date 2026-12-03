@@ -192,6 +192,7 @@ class TestConfigFileSection:
             ri_basis_set_file=ri_basis,
             potential_file=potential,
             resolve_from_files=False,
+            ri_ao_ratio=None,  # without AUTO_RI the RI basis file is needed and shipped
         )
 
     @staticmethod
@@ -219,6 +220,15 @@ class TestConfigFileSection:
             "BASIS_GTH_MOLOPT_AUG_for_excited_states_RI",
             "GTH_SOC_POTENTIALS",
         }
+
+    def test_ri_file_not_shipped_with_auto_ri(self, tmp_path):
+        from aiida_gw.core.config import GwConfig
+
+        basis, ri_basis, potential = self._make_files(tmp_path, "BASIS", "BASIS_RI", "POT")
+        cfg = GwConfig(basis_set_file=basis, ri_basis_set_file=ri_basis, potential_file=potential, resolve_from_files=False)
+        with patch("aiida_gw.core.builders.SinglefileData", side_effect=lambda file: file):
+            files = get_config_file_section(cfg)
+        assert set(files) == {"BASIS", "POT"}
 
     def test_unreadable_path_is_not_shipped(self, tmp_path, caplog):
         basis, ri_basis = self._make_files(
@@ -281,21 +291,16 @@ class TestCp2kBuilder:
     """Integration tests for Cp2kBuilder.build_scf_inputs and build_gw_inputs."""
 
     @pytest.fixture
-    def mock_structure(self):
+    def mock_structure(self, structure_from_ase):
         """Minimal H2 molecule structure."""
         from ase import Atoms
 
         mol = Atoms("HH", positions=[(0, 0, 0), (0.74, 0, 0)], cell=[10, 10, 10], pbc=[True, True, True])
-        with patch("aiida_gw.core.builders.StructureData") as MockSD:
-            mock = MagicMock()
-            mock.get_ase.return_value = mol
-            mock.cell = [[10, 0, 0], [0, 10, 0], [0, 0, 10]]
-            MockSD.return_value = mock
-            yield mock
+        return structure_from_ase(mol)
 
     @pytest.fixture
-    def mock_code(self):
-        return MagicMock(label="cp2k@localhost")
+    def mock_code(self, cp2k_code):
+        return cp2k_code
 
     @pytest.fixture
     def mock_config(self):
@@ -319,7 +324,7 @@ class TestCp2kBuilder:
         )
         assert builder is not None
         assert hasattr(builder, "cp2k")
-        assert builder.cp2k.code is mock_code
+        assert builder.cp2k.code.uuid == mock_code.uuid
         assert builder.cp2k.structure is mock_structure
 
     def test_build_scf_inputs_sets_parameters(self, mock_structure, mock_code, mock_config):
@@ -368,7 +373,7 @@ class TestCp2kBuilder:
         )
         assert builder is not None
         assert hasattr(builder, "cp2k")
-        assert builder.cp2k.code is mock_code
+        assert builder.cp2k.code.uuid == mock_code.uuid
 
     def test_build_gw_inputs_gw_section_present(self, mock_structure, mock_code, mock_config):
         builder = Cp2kBuilder(mock_config).build_gw_inputs(
@@ -380,3 +385,166 @@ class TestCp2kBuilder:
         assert "GW" in bs
         assert "NUM_TIME_FREQ_POINTS" in bs["GW"]
         assert "KPOINTS_W" in bs["GW"]
+
+
+class TestRiRsGwInputs:
+    """GW input for CP2K >= 2026.2: RI-RS + AUTO_RI, 2D layout with vacuum along Z."""
+
+    @pytest.fixture
+    def mos2(self, structure_from_ase):
+        """MoS2 monolayer in the XY plane (benchmark geometry, c = 20 Å)."""
+        from ase import Atoms
+
+        a = 3.184
+        cell = [[a, 0, 0], [-a / 2, a * np.sqrt(3) / 2, 0], [0, 0, 20.0]]
+        atoms = Atoms(
+            "MoSS",
+            positions=[(0, 0, 10.0), (1.592, 0.919, 11.56), (1.592, 0.919, 8.44)],
+            cell=cell,
+            pbc=True,
+        )
+        return structure_from_ase(atoms)
+
+    @pytest.fixture(autouse=True)
+    def _code(self, cp2k_code):
+        self.code = cp2k_code
+
+    @staticmethod
+    def _config(**gw):
+        from aiida_gw.core.config import GwConfig, ProjectConfig
+
+        gw.setdefault("resolve_from_files", False)
+        gw.setdefault("xc_functional", "PBE")
+        return ProjectConfig(gw=GwConfig(**gw))
+
+    def _build(self, config, structure, **kwargs):
+        builder = Cp2kBuilder(config).build_gw_inputs(structure=structure, code=self.code, **kwargs)
+        return builder.cp2k.parameters.get_dict()
+
+    @staticmethod
+    def _gw(params):
+        return params["FORCE_EVAL"]["PROPERTIES"]["BANDSTRUCTURE"]["GW"]
+
+    def test_defaults_match_benchmark(self, mos2):
+        params = self._build(self._config(), mos2)
+        gw = self._gw(params)
+        assert gw["AUTO_RI"] == {"RI_AO_RATIO": 4.0}
+        assert gw["RI_RS"] == {"GRID_OPTIMIZATION": {"RS_AO_RATIO": 10.0}}
+        assert gw["NUM_TIME_FREQ_POINTS"] == 30
+        for key in ("EPS_FILTER", "REGULARIZATION_RI", "CUTOFF_RADIUS_RI", "MEMORY_PER_PROC"):
+            assert key not in gw, key
+        dft = params["FORCE_EVAL"]["DFT"]
+        assert dft["POISSON"] == {"PERIODIC": "XY", "POISSON_SOLVER": "ANALYTIC"}
+        assert dft["QS"]["METHOD"] == "GPW"
+        assert dft["SCF"]["EPS_SCF"] == 1.0e-9
+        assert params["FORCE_EVAL"]["SUBSYS"]["CELL"]["PERIODIC"] == "XY"
+
+    def test_kmesh_and_kpoints_w_default_to_16x16(self, mos2):
+        params = self._build(self._config(), mos2)
+        assert params["FORCE_EVAL"]["DFT"]["KPOINTS"]["SCHEME"] == "MONKHORST-PACK 16 16 1"
+        assert self._gw(params)["KPOINTS_W"] == "16 16 1"
+
+    def test_explicit_kpoints_w_mesh(self, mos2):
+        params = self._build(self._config(), mos2, kpoints_w_mesh=[8, 8, 1])
+        assert self._gw(params)["KPOINTS_W"] == "8 8 1"
+
+    def test_non_positive_kpoints_w_skips_keyword(self, mos2):
+        params = self._build(self._config(kpoints_w_mesh=[-1, -1, -1]), mos2)
+        assert "KPOINTS_W" not in self._gw(params)
+
+    def test_config_values_written(self, mos2):
+        cfg = self._config(
+            ri_ao_ratio=3, rs_ao_ratio=8, num_time_freq=20, eps_filter=1e-9,
+            regularization_ri=1e-3, memory_per_proc=16, qs_method="gapw",
+        )
+        params = self._build(cfg, mos2)
+        gw = self._gw(params)
+        assert gw["AUTO_RI"]["RI_AO_RATIO"] == 3
+        assert gw["RI_RS"]["GRID_OPTIMIZATION"]["RS_AO_RATIO"] == 8
+        assert gw["NUM_TIME_FREQ_POINTS"] == 20
+        assert gw["EPS_FILTER"] == 1e-9
+        assert gw["REGULARIZATION_RI"] == 1e-3
+        assert gw["MEMORY_PER_PROC"] == 16
+        assert params["FORCE_EVAL"]["DFT"]["QS"]["METHOD"] == "GAPW"
+
+    def test_gw_extra_and_input_overrides(self, mos2):
+        cfg = self._config(
+            gw_extra={"ANALYTIC_CONTINUATION": "PADE", "RI_RS": {"TIKHONOV": 1e-4}},
+            input_overrides={"FORCE_EVAL": {"DFT": {"SCF": {"MAX_SCF": 42}}}},
+        )
+        params = self._build(cfg, mos2)
+        gw = self._gw(params)
+        assert gw["ANALYTIC_CONTINUATION"] == "PADE"
+        assert gw["RI_RS"] == {"GRID_OPTIMIZATION": {"RS_AO_RATIO": 10.0}, "TIKHONOV": 1e-4}
+        assert params["FORCE_EVAL"]["DFT"]["SCF"]["MAX_SCF"] == 42
+
+    def test_dos_soc_toggles(self, mos2):
+        bs = self._build(self._config(dos=False, soc=False), mos2)["FORCE_EVAL"]["PROPERTIES"]["BANDSTRUCTURE"]
+        assert "DOS" not in bs and "SOC" not in bs
+        bs = self._build(self._config(), mos2)["FORCE_EVAL"]["PROPERTIES"]["BANDSTRUCTURE"]
+        assert "DOS" in bs and "SOC" in bs
+
+    def test_disable_auto_ri_and_grid_opt(self, mos2):
+        gw = self._gw(self._build(self._config(ri_ao_ratio=None, rs_ao_ratio=None), mos2))
+        assert "AUTO_RI" not in gw
+        assert gw["RI_RS"] == {}
+
+    def test_bandstructure_path_in_plane(self, mos2):
+        bs_path = self._build(self._config(), mos2)["FORCE_EVAL"]["PROPERTIES"]["BANDSTRUCTURE"]["BANDSTRUCTURE_PATH"]
+        assert bs_path["UNITS"] == "B_VECTOR"
+        # 120 deg hexagonal cell: K = (1/3, 1/3); third coordinate (vacuum) is always 0
+        assert bs_path["SPECIAL_POINT"][2].split() == ["K", "0.333333", "0.333333", "0.000000"]
+        assert all(p.split()[3] == "0.000000" for p in bs_path["SPECIAL_POINT"])
+
+    def test_no_ri_aux_and_no_ri_file_with_auto_ri(self, tmp_path):
+        from aiida_gw.core.builders import basis_set_files, get_kinds_section_qs
+
+        cfg = self._config(
+            basis_set_file=str(tmp_path / "B"), ri_basis_set_file=str(tmp_path / "RI"), potential_file="P",
+        ).gw
+        assert basis_set_files(cfg) == [str(tmp_path / "B")]
+        structure = MagicMock()
+        from ase import Atoms
+        structure.get_ase.return_value = Atoms("BN", positions=[(0, 0, 0), (1.4, 0, 0)])
+        atom_data = {"basis_set": {"B": "ORB-B", "N": "ORB-N"}, "pseudopotential": {"B": "P-B", "N": "P-N"}}
+        with patch("aiida_gw.core.builders._resolve_ri_for_element", return_value="RI-X") as ri:
+            kinds = get_kinds_section_qs(structure, atom_data, gw_config=cfg)["FORCE_EVAL"]["SUBSYS"]["KIND"]
+        ri.assert_not_called()
+        assert all("BASIS_SET RI_AUX" not in k for k in kinds)
+
+    def test_ri_file_used_without_auto_ri(self, tmp_path):
+        from aiida_gw.core.builders import basis_set_files
+
+        cfg = self._config(basis_set_file="B", ri_basis_set_file="RI", ri_ao_ratio=None).gw
+        assert basis_set_files(cfg) == ["B", "RI"]
+
+
+class TestBandstructurePathHexagonal60:
+    def test_k_point_for_60_degree_cell(self):
+        from aiida_gw.core.builders import get_bandstructure_path
+
+        a = 2.5
+        structure = MagicMock()
+        structure.cell = [[a, 0, 0], [a / 2, a * np.sqrt(3) / 2, 0], [0, 0, 20]]
+        path = get_bandstructure_path(structure)
+        assert path[2].split() == ["K", "0.333333", "0.666667", "0.000000"]
+
+
+class TestGwConfigValidation:
+    def test_xz_rejected_for_ri_rs(self):
+        from pydantic import ValidationError
+
+        from aiida_gw.core.config import GwConfig
+
+        with pytest.raises(ValidationError, match="requires 'XY'"):
+            GwConfig(cell_periodic="XZ")
+
+    def test_auto_ri_requires_ri_rs(self):
+        from pydantic import ValidationError
+
+        from aiida_gw.core.config import GwConfig
+
+        with pytest.raises(ValidationError, match="require ri_rs"):
+            GwConfig(ri_rs=False)
+        cfg = GwConfig(ri_rs=False, ri_ao_ratio=None, rs_ao_ratio=None, cell_periodic="xz")
+        assert cfg.cell_periodic == "XZ" and not cfg.auto_ri

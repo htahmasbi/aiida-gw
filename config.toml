@@ -1,67 +1,85 @@
-code_label = "cp2k@rosi7"
+# HT GW setup for CP2K >= 2026.2 (periodic RI-RS GW with AUTO_RI), validated by
+# gw_benchmark_2d_20261201 on otus (CP2K rev d002a77). Every [gw] key below can be changed
+# here without touching the code; unset optional keys fall back to the protocol / CP2K defaults.
+code_label = "cp2k-d002a77@otusl"
 
 [metadata_options]
-num_machines = 4
-num_mpiprocs_per_machine = 16
-cpus_per_task = 12
-max_wallclock_seconds = 345600
-memory_per_machine = "0"
-partition = "cpu-genoa-casus"
-account = "casus"
+# Benchmark layout: 1 node, 8 MPI x 4 OpenMP (3-atom TMD with aug-TZVP: 10-30 min).
+num_machines = 1
+num_mpiprocs_per_machine = 8
+cpus_per_task = 4
+max_wallclock_seconds = 86400
+memory_per_machine = "250G"
+partition = "largemem"
+account = "hpc-prf-nniap"
 
 [cp2k]
 cutoff = 400
 kpoints_distance = 0.3
 
 [gw]
-kpoints_distance = 0.06
-#kpoints_w_distance = 0.08
-kpoints_w_mesh = [-1,-1,-1]
+# --- k-points: 1/Å incl. 2π (0.145 -> 16x16x1 for MoS2/WSe2). KPOINTS_W defaults to the same mesh.
+kpoints_distance = 0.145
+#kpoints_w_distance = 0.145
+#kpoints_w_mesh = [16, 16, 1]      # explicit mesh; [-1,-1,-1] = omit KPOINTS_W (CP2K default)
 
+# --- 2D layout: layer in XY, vacuum along Z (required by RI-RS GW)
+vacuum = 20.0                      # cell length along Z (Å)
+supercell = [1, 1, 1]
+periodic = "XY"                    # POISSON PERIODIC
+poisson_solver = "ANALYTIC"
+cell_periodic = "XY"               # CELL PERIODIC
+
+# --- DFT
+qs_method = "GPW"                  # GPW and GAPW agree to ~1 meV in the benchmark; GPW is cheaper
 cutoff = 500
 rel_cutoff = 100
-periodic = "XYZ"
-cell_periodic = "XZ"
-num_time_freq = 20
-memory_per_proc = 96
-eps_filter = 1.0e-11
-cutoff_radius_ri = 7.0
-regularization_ri = 0.01
 eps_default = 1.0e-12
 eps_pgf_orb = 1.0e-12
-eps_scf = 5.0e-7
+eps_scf = 1.0e-9
 max_scf = 500
 mixing_alpha = 0.1
 mixing_beta = 1.5
-mixing_nbroyden = 10
-vacuum = 20.0
-supercell = [1, 1, 1]
+mixing_nbroyden = 8
+
+# --- GW (&PROPERTIES/&BANDSTRUCTURE/&GW)
+num_time_freq = 30
+ri_rs = true
+ri_ao_ratio = 4                    # &AUTO_RI RI_AO_RATIO  (benchmark: 3 vs 4 differ <= ~0.02 eV)
+rs_ao_ratio = 10                   # &RI_RS/&GRID_OPTIMIZATION RS_AO_RATIO (benchmark: 8 vs 10)
+#memory_per_proc = 16              # GB; unset = CP2K detects available memory per rank
+#eps_filter = 1.0e-8               # unset = CP2K default (1e-8)
+#regularization_ri = 1.0e-4        # unset = CP2K default for periodic RI-RS GW (1e-4)
+soc = true
+dos = true
 bs_npoints = 20
 
-# Per-element overrides for basis/potential/RI resolution: 
-# Add entries for any new elements you need, e.g.:
-#
+# Any other CP2K keyword: merged verbatim into &GW, or into the whole input (last), e.g.
+#[gw.gw_extra]
+#ANALYTIC_CONTINUATION = "PADE"
+#[gw.input_overrides.FORCE_EVAL.DFT.SCF]
+#MAX_SCF = 800
+
+# --- Basis / potentials
+# orb_basis is resolved per element from basis_set_file. Benchmark (TMDs, h-BN, O2Sn2):
+#   aug-SZV tier-2 is ~0.4 eV off for h-BN; aug-DZVP tier-1 is within ~0.1 eV of aug-TZVP;
+#   aug-TZVP tier-2 costs ~1.7x tier-1.
+orb_basis = "aug-TZVP-MOLOPT-GTH-tier-1"
+resolve_from_files = true
+# With AUTO_RI (ri_ao_ratio set) no RI_AUX basis is used; the RI file/settings below only
+# matter if ri_ao_ratio is unset.
+ri_basis_accuracy_target = 1e-6
+
+# Per-element overrides, e.g.:
 # [gw.element_settings.B]
-# orb_basis = "aug-SZV-MOLOPT-GTH-tier-1"
-# ri_basis = "RI_aug-SZV-MOLOPT-GTH-tier-1_N_RI_009_s_p_d_f_g_h_i_3_2_0_0_0_0_0_error_1.1e-06"
+# orb_basis = "aug-TZVP-MOLOPT-GTH-tier-2"
 # potential = "GTH-PBE-q3"
 
-# Alternatively, set auto_resolve = true to read element name mappings
-# directly from the three file paths (files must be locally accessible):
-
-resolve_from_files = true
-ri_basis_accuracy_target = 1e-6
-orb_basis = "aug-SZV-MOLOPT-GTH-tier-2"
-
-# Cube files to write (CP2K PRINT section names) and retrieve:
-#   V_HARTREE_CUBE — Hartree potential, useful for band alignment
-#   E_DENSITY_CUBE — total charge density, large files — omit if not needed
-# [] - no cubes, 
+# Cube files to write and retrieve: V_HARTREE_CUBE (band alignment), E_DENSITY_CUBE (large); [] = none
 cube_files = ["V_HARTREE_CUBE"]
 
-# Basis/potential files must be readable on the machine that submits the run.
-# Each file that is found locally is uploaded to the calculation directory, and CP2K
-# is given its file name only — so the same settings work on every cluster.
-basis_set_file = "/home/tahmas41/work/GW_2D/BASIS_AUG_MOLOPT/BASIS_GTH_MOLOPT_AUG_for_excited_states"
-ri_basis_set_file = "/home/tahmas41/work/GW_2D/BASIS_AUG_MOLOPT/BASIS_GTH_MOLOPT_AUG_for_excited_states_RI"
-potential_file = "/home/tahmas41/work/GW_2D/cp2k/data/GTH_SOC_POTENTIALS"
+# Files readable on the submitting host (casusvm) are shipped into every calculation directory
+# and stored in the provenance. These are the exact files of the benchmark (see README there).
+basis_set_file = "/home/tahmas41/work/GW_2D/cp2k2026_d002a77_files/BASIS_GTH_MOLOPT_AUG_for_excited_states"
+ri_basis_set_file = "/home/tahmas41/work/GW_2D/cp2k2026_d002a77_files/BASIS_GTH_MOLOPT_AUG_for_excited_states_RI"
+potential_file = "/home/tahmas41/work/GW_2D/cp2k2026_d002a77_files/GTH_SOC_POTENTIALS"
