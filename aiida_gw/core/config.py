@@ -257,7 +257,13 @@ class GwConfig(BaseModel):
     )
     dos: bool = Field(default=True, description="Write &BANDSTRUCTURE/&DOS (DOS_PDOS_*.out files).")
     soc: bool = Field(default=True, description="Write &BANDSTRUCTURE/&SOC (needs SOC potentials).")
-    vacuum: float = Field(default=20.0, ge=5.0)
+    vacuum: float = Field(default=20.0, ge=5.0, description="Cell length along Z (Å) for 2D layers.")
+    min_vacuum_gap: float = Field(
+        default=12.0,
+        ge=0.0,
+        description="Minimum empty space (Å) between periodic images of the layer; the cell length "
+        "along Z is max(vacuum, layer thickness + min_vacuum_gap). 0 disables.",
+    )
     supercell: list[int] = Field(default_factory=lambda: [3, 3, 1])
     bs_npoints: int = Field(default=20, ge=1)
     basis_set_file: str = Field(

@@ -24,7 +24,8 @@ kpoints_distance = 0.145
 #kpoints_w_mesh = [16, 16, 1]      # explicit mesh; [-1,-1,-1] = omit KPOINTS_W (CP2K default)
 
 # --- 2D layout: layer in XY, vacuum along Z (required by RI-RS GW)
-vacuum = 20.0                      # cell length along Z (Å)
+vacuum = 20.0                      # cell length along Z (Å) ...
+min_vacuum_gap = 12.0              # ... raised to thickness + this for thick layers (0 = off)
 supercell = [1, 1, 1]
 periodic = "XY"                    # POISSON PERIODIC
 poisson_solver = "ANALYTIC"

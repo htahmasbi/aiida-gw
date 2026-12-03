@@ -268,7 +268,7 @@ def run(
     ] = 10,
     vacuum: Annotated[
         float | None,
-        typer.Option("--vacuum", help="Vacuum gap (Å) for 2D materials"),
+        typer.Option("--vacuum", help="Cell length along Z (Å) for 2D materials (see gw.min_vacuum_gap)"),
     ] = None,
     supercell: Annotated[
         str | None,
@@ -507,6 +507,7 @@ def run(
                 prepared = prepare_2d_structure(
                     original_pmg,
                     vacuum=vacuum_val,
+                    min_vacuum_gap=gw_config.min_vacuum_gap,
                     supercell=supercell_val,
                 )
                 prepared_node = StructureData(pymatgen=prepared).store()

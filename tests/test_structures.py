@@ -77,3 +77,44 @@ class TestMakeSupercell:
     def test_identity(self, bn_structure):
         sc = make_supercell(bn_structure, [1, 1, 1])
         assert sc.num_sites == bn_structure.num_sites
+
+
+class TestLayerAcrossBoundary:
+    """Layers split across the cell boundary along c (20% of MC2D entries) must stay intact."""
+
+    @pytest.fixture
+    def wrapped_layer(self):
+        # 3-plane layer, 2.0 Å apart, centred on z = 0 of a 22 Å cell: atoms at z = 20, 0, 2
+        lattice = Lattice([[3.5, 0, 0], [0, 4.7, 0], [0, 0, 22.0]])
+        return Structure(lattice, ["S", "Cr", "Br"], [[0, 0, 20.0], [1.75, 2.35, 0.0], [0, 2.35, 2.0]],
+                         coords_are_cartesian=True)
+
+    def test_distances_preserved(self, wrapped_layer):
+        out = set_vacuum_z(wrapped_layer, vacuum=20)
+        np.testing.assert_allclose(np.sort(out.distance_matrix.ravel()), np.sort(wrapped_layer.distance_matrix.ravel()), atol=1e-8)
+
+    def test_layer_contiguous_and_centred(self, wrapped_layer):
+        out = set_vacuum_z(wrapped_layer, vacuum=20)
+        z = np.sort(out.cart_coords[:, 2])
+        assert z == pytest.approx([8.0, 10.0, 12.0])
+
+    def test_thickness(self, wrapped_layer):
+        from aiida_gw.transformations.structures import layer_thickness
+
+        assert layer_thickness(wrapped_layer) == pytest.approx(4.0)
+
+    def test_thin_vacuum_warns(self, wrapped_layer, caplog):
+        set_vacuum_z(wrapped_layer, vacuum=12)
+        assert "vacuum" in caplog.text
+
+
+class TestMinVacuumGap:
+    def test_thick_layer_gets_larger_cell(self):
+        lattice = Lattice([[3.0, 0, 0], [0, 3.0, 0], [0, 0, 30.0]])
+        s = Structure(lattice, ["C", "C"], [[0, 0, 5.0], [0, 0, 14.0]], coords_are_cartesian=True)  # 9 Å thick
+        out = set_vacuum_z(s, vacuum=15, min_vacuum_gap=12)
+        assert out.lattice.c == pytest.approx(21.0)
+        assert out.distance_matrix[0, 1] == pytest.approx(9.0)
+
+    def test_thin_layer_keeps_configured_cell(self, bn_structure):
+        assert set_vacuum_z(bn_structure, vacuum=20, min_vacuum_gap=12).lattice.c == pytest.approx(20.0)
