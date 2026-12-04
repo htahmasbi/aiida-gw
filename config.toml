@@ -103,7 +103,8 @@ retrieve_wfn_restart = false
 
 # Files readable on the submitting host (casusvm) are shipped into every calculation directory
 # and stored in the provenance. These are the exact files of the benchmark (see README there).
-basis_set_file = "/home/tahmas41/work/GW_2D/cp2k2026_d002a77_files/BASIS_GTH_MOLOPT_AUG_for_excited_states"
+# _fixed: 5 run-together numbers split (I/Zr/Ag aug-TZVP tier-1 were unreadable), see README there
+basis_set_file = "/home/tahmas41/work/GW_2D/cp2k2026_d002a77_files/BASIS_GTH_MOLOPT_AUG_for_excited_states_fixed"
 potential_file = "/home/tahmas41/work/GW_2D/cp2k2026_d002a77_files/GTH_SOC_POTENTIALS"
 # RI_AUX basis file: only read when AUTO_RI is off (ri_ao_ratio unset), together with
 # ri_basis_accuracy_target. Not used, not shipped with the settings above.
