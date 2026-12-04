@@ -1,6 +1,7 @@
 # HT GW setup for CP2K >= 2026.2 (periodic RI-RS GW with AUTO_RI), validated by
 # gw_benchmark_2d_20261201 on otus (CP2K rev d002a77). Every [gw] key below can be changed
 # here without touching the code; unset optional keys fall back to the protocol / CP2K defaults.
+aiida_profile = "gw2d_cp2k"
 code_label = "cp2k-d002a77@otusl"
 
 [metadata_options]
@@ -73,8 +74,10 @@ resolve_from_files = true
 # orb_basis = "aug-TZVP-MOLOPT-GTH-tier-2"
 # potential = "GTH-PBE-q3"
 
-# Cube files to write and retrieve: V_HARTREE_CUBE (band alignment), E_DENSITY_CUBE (large); [] = none
+# Cube files to write and retrieve: V_HARTREE_CUBE (band alignment, ~6 MB for MoS2), E_DENSITY_CUBE; [] = none
 cube_files = ["V_HARTREE_CUBE"]
+# Binary wavefunction restarts (~120 MB per MoS2 run) are left on otus scratch, not stored in AiiDA.
+retrieve_wfn_restart = false
 
 # Files readable on the submitting host (casusvm) are shipped into every calculation directory
 # and stored in the provenance. These are the exact files of the benchmark (see README there).

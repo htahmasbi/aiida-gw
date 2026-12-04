@@ -255,6 +255,11 @@ class GwConfig(BaseModel):
         description="CP2K input dict merged last into the full input (keys as in the protocol YAML, "
         "e.g. {FORCE_EVAL = {DFT = {SCF = {EPS_SCF = 1e-9}}}}).",
     )
+    retrieve_wfn_restart: bool = Field(
+        default=False,
+        description="Also retrieve the binary wavefunction restarts aiida-RESTART.kp(.bak-1) into the "
+        "AiiDA repository (~60 MB each for a 3-atom cell). Off: they stay on the remote only.",
+    )
     dos: bool = Field(default=True, description="Write &BANDSTRUCTURE/&DOS (DOS_PDOS_*.out files).")
     soc: bool = Field(default=True, description="Write &BANDSTRUCTURE/&SOC (needs SOC potentials).")
     vacuum: float = Field(default=20.0, ge=5.0, description="Cell length along Z (Å) for 2D layers.")

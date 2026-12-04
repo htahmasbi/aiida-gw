@@ -189,6 +189,16 @@ def _detect_supported_elements(config: ProjectConfig) -> set[str] | None:
     return None
 
 
+def _load_aiida_profile(config: ProjectConfig | None = None):
+    """Load the AiiDA profile named in config.toml (``aiida_profile``), else the default profile."""
+    from aiida import load_profile
+
+    config = config or get_config()
+    profile = load_profile(config.aiida_profile, allow_switch=True)
+    console.print(f"AiiDA profile: [bold]{profile.name}[/bold]")
+    return profile
+
+
 def _load_structure_file(path: str):
     """Read a structure file (CIF, POSCAR, xyz, ... via pymatgen) into a stored StructureData."""
     from pathlib import Path as PPath
@@ -329,7 +339,6 @@ def run(
     ] = "gw_runs",
 ) -> None:
     """Run a calculation workflow."""
-    from aiida import load_profile
     from aiida.engine import submit
     from aiida.orm import Dict, Float, List, load_code, Str, StructureData
     from aiida.plugins import DataFactory
@@ -340,7 +349,7 @@ def run(
     code_label = code_label or config.code_label
 
     try:
-        load_profile()
+        _load_aiida_profile(config)
     except Exception as e:
         console.print(f"[red]Error:[/red] Failed to load AiiDA profile: {e}")
         raise typer.Exit(1)
@@ -639,9 +648,8 @@ def fetch(
     ] = None,
 ) -> None:
     """Fetch 2D structures from MC2D database via OPTIMADE."""
-    from aiida import load_profile
 
-    load_profile()
+    _load_aiida_profile()
 
     element_list = elements.split(",") if elements else None
     from aiida_gw.datasets.mc2d_optimade import fetch_and_store_mc2d
@@ -830,12 +838,11 @@ def results(
     import csv
     import json as _json
 
-    from aiida import load_profile
     from aiida.orm import Dict, Group, WorkChainNode
 
     from aiida_gw.core.nodes import get_output_node
 
-    load_profile()
+    _load_aiida_profile()
 
     try:
         group = Group.collection.get(label=run_group)

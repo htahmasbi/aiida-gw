@@ -548,3 +548,26 @@ class TestGwConfigValidation:
             GwConfig(ri_rs=False)
         cfg = GwConfig(ri_rs=False, ri_ao_ratio=None, rs_ao_ratio=None, cell_periodic="xz")
         assert cfg.cell_periodic == "XZ" and not cfg.auto_ri
+
+
+class TestRetrieveList:
+    @staticmethod
+    def _retrieve(cp2k_code, structure_from_ase, **gw):
+        from ase import Atoms
+
+        from aiida_gw.core.config import GwConfig, ProjectConfig
+
+        cfg = ProjectConfig(gw=GwConfig(resolve_from_files=False, **gw))
+        s = structure_from_ase(Atoms("HH", positions=[(0, 0, 0), (0.74, 0, 0)], cell=[10, 10, 10], pbc=True))
+        b = Cp2kBuilder(cfg).build_gw_inputs(structure=s, code=cp2k_code, kpoints_mesh=[2, 2, 1])
+        return b.cp2k.settings.get_dict()["additional_retrieve_list"]
+
+    def test_wfn_restart_not_retrieved_by_default(self, cp2k_code, structure_from_ase):
+        rl = self._retrieve(cp2k_code, structure_from_ase)
+        assert "aiida-RESTART.kp" not in rl and "aiida-RESTART.kp.bak-1" not in rl
+        assert "aiida-1.restart" in rl and "bandstructure_DFT" in rl
+
+    def test_wfn_restart_opt_in(self, cp2k_code, structure_from_ase):
+        rl = self._retrieve(cp2k_code, structure_from_ase, retrieve_wfn_restart=True)
+        assert "aiida-RESTART.kp" in rl
+

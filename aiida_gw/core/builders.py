@@ -742,11 +742,9 @@ class Cp2kBuilder:
             "aiida-1.cell", "aiida-s_p_forces-1_0.xyz",
             "aiida-s_p_stress_tensor-1_0.stress_tensor",
             "aiida-1.stress", "aiida.coords.xyz",
-            "aiida-1.restart", "aiida-RESTART.kp",
+            "aiida-1.restart",
             # Full CP2K output for debugging/archival
             "aiida.out",
-            # Backup restart file
-            "aiida-RESTART.kp.bak-1",
             # GW bandstructure outputs from CP2K BANDSTRUCTURE section
             "aiida-BANDSTRUCTURE*",
             # DOS/PDOS outputs from CP2K PRINT/DOS section
@@ -762,6 +760,10 @@ class Cp2kBuilder:
             "DOS_PDOS_SCF_SOC.out",
             "DOS_PDOS_G0W0_SOC.out",
         ]
+        if self.config.gw.retrieve_wfn_restart:
+            # Binary k-point wavefunction restarts: ~60 MB each for a 3-atom TMD cell, growing
+            # with system size. They stay in the remote work directory either way.
+            retrieve_list += ["aiida-RESTART.kp", "aiida-RESTART.kp.bak-1"]
         if self.config.gw.cube_files:
             retrieve_list.append(("aiida-*.cube", ".", 1))
         builder.cp2k.settings = Dict(dict={"additional_retrieve_list": retrieve_list})
