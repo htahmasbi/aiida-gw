@@ -73,6 +73,10 @@ def _copy_structure_extras(source, target):
         target.base.extras.set(key, value)
 
 
+# MC2D pbe-v1 ``magnetic_state`` values whose ground state is spin-polarized; GW runs here are closed-shell.
+MAGNETIC_STATES = {"ferromagnetic", "antiferromagnetic", "ferrimagnetic"}
+
+
 def _load_structures_from_json(
     file_paths: list[Path],
     formula: str | None,
@@ -83,6 +87,7 @@ def _load_structures_from_json(
     not_found_msg: str,
     min_band_gap: float | None = None,
     include_unknown_gap: bool = False,
+    exclude_magnetic: bool = False,
 ) -> list:
     """Load structures from JSON files, applying filters and storing as AiiDA nodes."""
     import json as _json
@@ -115,6 +120,9 @@ def _load_structures_from_json(
                 continue
             if supported and not (elems <= supported):
                 logger.info(f"Skipping {entry.get('id', '')} — unsupported elements: {elems - supported}")
+                continue
+            if exclude_magnetic and entry.get("magnetic_state") in MAGNETIC_STATES:
+                logger.info(f"Skipping {entry.get('id', '')} — magnetic ({entry.get('magnetic_state')}), runs are closed-shell")
                 continue
             if min_band_gap is not None:
                 band_gap = entry.get("band_gap")
@@ -321,6 +329,13 @@ def run(
             help="With --min-band-gap, keep structures that have no band-gap metadata",
         ),
     ] = False,
+    exclude_magnetic: Annotated[
+        bool,
+        typer.Option(
+            "--exclude-magnetic",
+            help="Skip JSON entries whose MC2D magnetic_state is ferro-/antiferro-/ferrimagnetic (runs are closed-shell)",
+        ),
+    ] = False,
     json_dir: Annotated[
         str | None,
         typer.Option("--json-dir", help="Directory with mc2d_*.json files from fetch-json"),
@@ -428,6 +443,7 @@ def run(
                 f"No structure with formula '{formula}' found" if formula else "No valid structures found in JSON files",
                 min_band_gap=min_band_gap,
                 include_unknown_gap=include_unknown_gap,
+                exclude_magnetic=exclude_magnetic,
             )
             console.print(f"[green]Loaded {len(structures)} structures from JSON files[/green]")
         elif json_files:
@@ -453,6 +469,7 @@ def run(
                 f"No structure with formula '{formula}' found" if formula else "No valid structures found in specified files",
                 min_band_gap=min_band_gap,
                 include_unknown_gap=include_unknown_gap,
+                exclude_magnetic=exclude_magnetic,
             )
             console.print(f"[green]Loaded {len(structures)} structures from specified files[/green]")
         else:
