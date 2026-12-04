@@ -203,7 +203,10 @@ def _load_aiida_profile(config: ProjectConfig | None = None):
 
     config = config or get_config()
     profile = load_profile(config.aiida_profile, allow_switch=True)
-    console.print(f"AiiDA profile: [bold]{profile.name}[/bold]")
+    console.print(
+        f"AiiDA profile: [bold]{profile.name}[/bold] | cluster: [bold]{config.cluster or '-'}[/bold] "
+        f"| code: {config.code_label}"
+    )
     return profile
 
 
@@ -973,9 +976,20 @@ def results(
 def main(
     verbose: Annotated[bool, typer.Option("--verbose", "-v", help="Enable verbose output")] = False,
     quiet: Annotated[bool, typer.Option("--quiet", "-q", help="Suppress output")] = False,
+    cluster: Annotated[
+        str | None,
+        typer.Option("--cluster", help="Use the [clusters.<name>] section of config.toml (code, resources)"),
+    ] = None,
 ) -> None:
     """AiiDA GW workflows for CP2K on 2D materials."""
     global console
+    if cluster:
+        import os
+
+        from aiida_gw.core.config import reset_config
+
+        os.environ["AIIDA_GW_CLUSTER"] = cluster
+        reset_config()
     if quiet:
         console = Console(quiet=True)
         logging.getLogger("aiida_gw").setLevel(logging.WARNING)

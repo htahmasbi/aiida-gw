@@ -186,3 +186,53 @@ class TestConfigFromInputs:
         assert config_from_inputs(_FakeInputs()) is sentinel
 
 
+
+
+class TestClusterSections:
+    TOML = """
+aiida_profile = "p"
+default_cluster = "otus"
+[clusters.otus]
+code_label = "cp2k@otus"
+[clusters.otus.metadata_options]
+partition = "normal"
+account = "a1"
+[clusters.rosi]
+code_label = "cp2k@rosi"
+[clusters.rosi.metadata_options]
+partition = "cpu-genoa-casus"
+account = "casus"
+max_wallclock_seconds = 7200
+[gw]
+orb_basis = "aug-TZVP-MOLOPT-GTH-tier-1"
+"""
+
+    def _write(self, tmp_path):
+        path = tmp_path / "config.toml"
+        path.write_text(self.TOML)
+        return path
+
+    def test_default_cluster(self, tmp_path, monkeypatch):
+        from aiida_gw.core.config import load_config
+
+        monkeypatch.delenv("AIIDA_GW_CLUSTER", raising=False)
+        cfg = load_config(self._write(tmp_path))
+        assert (cfg.cluster, cfg.code_label, cfg.metadata_options.partition) == ("otus", "cp2k@otus", "normal")
+
+    def test_selected_cluster_shares_gw_settings(self, tmp_path, monkeypatch):
+        from aiida_gw.core.config import load_config
+
+        monkeypatch.setenv("AIIDA_GW_CLUSTER", "rosi")
+        cfg = load_config(self._write(tmp_path))
+        assert cfg.code_label == "cp2k@rosi"
+        assert cfg.metadata_options.account == "casus"
+        assert cfg.metadata_options.max_wallclock_seconds == 7200
+        assert cfg.gw.orb_basis == "aug-TZVP-MOLOPT-GTH-tier-1"
+
+    def test_unknown_cluster(self, tmp_path):
+        import pytest
+
+        from aiida_gw.core.config import load_config
+
+        with pytest.raises(ValueError, match="not defined"):
+            load_config(self._write(tmp_path), cluster="hemera")

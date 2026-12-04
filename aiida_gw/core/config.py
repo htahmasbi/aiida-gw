@@ -344,12 +344,28 @@ class ProjectConfig(BaseSettings):
 
     code_label: str = Field(default="cp2k@localhost")
     aiida_profile: str | None = None
+    cluster: str | None = Field(default=None, description="Selected [clusters.<name>] section, if any.")
     cp2k: Cp2kConfig = Field(default_factory=Cp2kConfig)
     gw: GwConfig = Field(default_factory=GwConfig)
     metadata_options: MetadataOptions = Field(default_factory=MetadataOptions)
 
 
-def load_config(config_path: str | Path | None = None) -> ProjectConfig:
+def _deep_merge(base: dict, extra: dict) -> dict:
+    for key, value in extra.items():
+        if isinstance(value, dict) and isinstance(base.get(key), dict):
+            _deep_merge(base[key], value)
+        else:
+            base[key] = value
+    return base
+
+
+def load_config(config_path: str | Path | None = None, cluster: str | None = None) -> ProjectConfig:
+    """Load config.toml.
+
+    ``[clusters.<name>]`` sections (e.g. code_label and metadata_options per HPC
+    cluster) are merged over the top-level settings for the selected cluster:
+    *cluster* argument > ``AIIDA_GW_CLUSTER`` environment variable > ``default_cluster``.
+    """
     config_data: dict[str, Any] = {}
 
     if config_path is None:
@@ -376,6 +392,15 @@ def load_config(config_path: str | Path | None = None) -> ProjectConfig:
             for k, v in defaults.items():
                 config_data.setdefault(k, v)
         logger.info(f"Loaded configuration from {config_path}")
+
+    clusters = config_data.pop("clusters", {}) or {}
+    default_cluster = config_data.pop("default_cluster", None)
+    name = cluster or os.environ.get("AIIDA_GW_CLUSTER") or default_cluster
+    if name:
+        if name not in clusters:
+            raise ValueError(f"Cluster {name!r} not defined in config.toml; available: {sorted(clusters)}")
+        _deep_merge(config_data, clusters[name])
+        config_data["cluster"] = name
 
     return ProjectConfig(**config_data)
 

@@ -2,10 +2,17 @@
 # gw_benchmark_2d_20261201 on otus (CP2K rev d002a77). Every [gw] key below can be changed
 # here without touching the code; unset optional keys fall back to the protocol / CP2K defaults.
 aiida_profile = "gw2d_cp2k"
+
+# Per-cluster code + resources. Select with `aiida-gw --cluster rosi run ...`; default below.
+# Everything outside [clusters.*] (GW settings, basis files) is shared, so all clusters run
+# identical physics.
+default_cluster = "otus"
+
+[clusters.otus]
 code_label = "cp2k-d002a77@otusl"
 
-[metadata_options]
-# Benchmark layout: 1 node, 8 MPI x 4 OpenMP (3-atom TMD with aug-TZVP: 10-30 min).
+[clusters.otus.metadata_options]
+# Benchmark layout: 1 node, 8 MPI x 4 OpenMP (3-atom TMD with aug-TZVP: 15-30 min).
 num_machines = 1
 num_mpiprocs_per_machine = 8
 cpus_per_task = 4
@@ -13,6 +20,21 @@ max_wallclock_seconds = 86400
 memory_per_machine = "250G"
 partition = "normal"
 account = "hpc-prf-nniap"
+
+[clusters.rosi]
+# Same CP2K revision (d002a77, cp2k_master_20261126). MPI binding is set on the AiiDA
+# computer `rosi` (mpirun --map-by ppr:N:socket:PE=threads --bind-to core): ~12x faster than
+# plain mpirun; still ~2x slower than otus per job in the benchmark.
+code_label = "cp2k-d002a77@rosi"
+
+[clusters.rosi.metadata_options]
+num_machines = 1
+num_mpiprocs_per_machine = 8
+cpus_per_task = 4
+max_wallclock_seconds = 172800
+memory_per_machine = "250G"
+partition = "cpu-genoa-casus"
+account = "casus"
 
 [cp2k]
 cutoff = 400
