@@ -16,7 +16,7 @@ code_label = "cp2k-d002a77@otusl"
 num_machines = 1
 num_mpiprocs_per_machine = 8
 cpus_per_task = 4
-max_wallclock_seconds = 86400
+max_wallclock_seconds = 259200     # 72 h: large cells (40-60 atoms) need >24 h
 memory_per_machine = "250G"
 partition = "normal"
 account = "hpc-prf-nniap"
@@ -60,7 +60,7 @@ cutoff = 500
 rel_cutoff = 100
 eps_default = 1.0e-12
 eps_pgf_orb = 1.0e-12
-eps_scf = 1.0e-9
+eps_scf = 1.0e-8                   # 1e-9 is below the SCF noise floor of larger cells (pilot)
 max_scf = 500
 mixing_alpha = 0.1
 mixing_beta = 1.5
@@ -71,7 +71,8 @@ num_time_freq = 30
 ri_rs = true
 ri_ao_ratio = 4                    # &AUTO_RI RI_AO_RATIO  (benchmark: 3 vs 4 differ <= ~0.02 eV)
 rs_ao_ratio = 10                   # &RI_RS/&GRID_OPTIMIZATION RS_AO_RATIO (benchmark: 8 vs 10)
-#memory_per_proc = 16              # GB; unset = CP2K detects available memory per rank
+#memory_per_proc = 16              # GB; unset = memory_per_machine / ranks * memory_fraction
+memory_fraction = 0.7
 #eps_filter = 1.0e-8               # unset = CP2K default (1e-8)
 #regularization_ri = 1.0e-4        # unset = CP2K default for periodic RI-RS GW (1e-4)
 soc = true

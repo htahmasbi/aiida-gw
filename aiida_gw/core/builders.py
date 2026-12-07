@@ -786,6 +786,26 @@ class Cp2kBuilder:
 
         return builder
 
+    def gw_memory_per_proc(self, metadata_options: dict | None = None) -> float | None:
+        """GW.MEMORY_PER_PROC (GB): explicit config value, else derived from the SLURM memory request.
+
+        CP2K otherwise uses the node's free physical memory per rank, which on shared nodes is far
+        above the job's cgroup limit and gets the run OOM-killed in the GW step (pilot 2026-12-04:
+        CP2K assumed 77 GB/rank with 250 GB / 8 ranks granted).
+        """
+        gw_config = self.config.gw
+        if gw_config.memory_per_proc is not None:
+            return gw_config.memory_per_proc
+        md = self.config.metadata_options
+        if metadata_options and "resources" in metadata_options:
+            ranks = metadata_options["resources"].get("num_mpiprocs_per_machine", md.num_mpiprocs_per_machine)
+        else:
+            ranks = md.num_mpiprocs_per_machine
+        total = md.memory_per_machine_gb()
+        if not total or not ranks:
+            return None
+        return round(total / ranks * gw_config.memory_fraction, 1)
+
     def build_gw_inputs(
         self,
         structure: StructureData,
@@ -870,7 +890,7 @@ class Cp2kBuilder:
         # (CP2K default applies, and any protocol value is removed so config.toml is authoritative).
         optional = {
             "NUM_TIME_FREQ_POINTS": gw_config.num_time_freq,
-            "MEMORY_PER_PROC": gw_config.memory_per_proc,
+            "MEMORY_PER_PROC": self.gw_memory_per_proc(metadata_options),
             "EPS_FILTER": gw_config.eps_filter,
             "REGULARIZATION_RI": gw_config.regularization_ri,
             "CUTOFF_RADIUS_RI": gw_config.cutoff_radius_ri,

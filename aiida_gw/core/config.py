@@ -80,6 +80,17 @@ class MetadataOptions(BaseModel):
             )
         return v
 
+    def memory_per_machine_gb(self) -> float | None:
+        """``memory_per_machine`` in GB (plain number = MB, as for ``#SBATCH --mem``); None if unset or 0."""
+        v = self.memory_per_machine
+        if v is None:
+            return None
+        v = str(v).strip().upper()
+        factor = {"K": 1e-6, "M": 1e-3, "G": 1.0, "T": 1e3}.get(v[-1], None)
+        number = float(v[:-1]) if factor else float(v)
+        gb = number * (factor if factor else 1e-3)
+        return gb if gb > 0 else None
+
     def to_dict(self) -> dict:
         result: dict[str, Any] = {
             "resources": {
@@ -220,7 +231,15 @@ class GwConfig(BaseModel):
     memory_per_proc: float | None = Field(
         default=None,
         gt=0,
-        description="GW.MEMORY_PER_PROC in GB. None lets CP2K detect the available memory per rank.",
+        description="GW.MEMORY_PER_PROC in GB. None: derived from the job's memory request "
+        "(memory_per_machine / num_mpiprocs_per_machine * memory_fraction). CP2K's own detection "
+        "reads the node's physical memory, not the SLURM limit, and oversubscribes on shared nodes.",
+    )
+    memory_fraction: float = Field(
+        default=0.7,
+        gt=0,
+        le=1,
+        description="Fraction of the per-rank memory request given to GW when memory_per_proc is derived.",
     )
     eps_filter: float | None = Field(default=None, gt=0, description="GW.EPS_FILTER (CP2K default 1e-8).")
     regularization_ri: float | None = Field(

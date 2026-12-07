@@ -571,3 +571,33 @@ class TestRetrieveList:
         rl = self._retrieve(cp2k_code, structure_from_ase, retrieve_wfn_restart=True)
         assert "aiida-RESTART.kp" in rl
 
+
+
+class TestGwMemoryPerProc:
+    @staticmethod
+    def _cfg(mem, ranks=8, **gw):
+        from aiida_gw.core.config import GwConfig, MetadataOptions, ProjectConfig
+
+        return ProjectConfig(metadata_options=MetadataOptions(memory_per_machine=mem, num_mpiprocs_per_machine=ranks),
+                             gw=GwConfig(resolve_from_files=False, **gw))
+
+    def test_derived_from_slurm_request(self):
+        assert Cp2kBuilder(self._cfg("250G")).gw_memory_per_proc() == pytest.approx(21.9)
+
+    def test_mb_and_ranks(self):
+        assert Cp2kBuilder(self._cfg("512000", ranks=16, memory_fraction=0.5)).gw_memory_per_proc() == 16.0
+
+    def test_explicit_value_wins(self):
+        assert Cp2kBuilder(self._cfg("250G", memory_per_proc=40)).gw_memory_per_proc() == 40
+
+    def test_unset_or_zero_memory_leaves_cp2k_default(self):
+        assert Cp2kBuilder(self._cfg(None)).gw_memory_per_proc() is None
+        assert Cp2kBuilder(self._cfg("0")).gw_memory_per_proc() is None
+
+    def test_written_to_gw_section(self, cp2k_code, structure_from_ase):
+        from ase import Atoms
+
+        s = structure_from_ase(Atoms("HH", positions=[(0, 0, 0), (0.74, 0, 0)], cell=[10, 10, 10], pbc=True))
+        b = Cp2kBuilder(self._cfg("250G")).build_gw_inputs(structure=s, code=cp2k_code, kpoints_mesh=[2, 2, 1])
+        gw = b.cp2k.parameters.get_dict()["FORCE_EVAL"]["PROPERTIES"]["BANDSTRUCTURE"]["GW"]
+        assert gw["MEMORY_PER_PROC"] == pytest.approx(21.9)
