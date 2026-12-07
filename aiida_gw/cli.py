@@ -507,7 +507,7 @@ def run(
             if not structures:
                 console.print(
                     "[red]Error:[/red] No structures left after band-gap filtering. "
-                    "Annotate inputs with 'utils/annotate_mc2d_bandgaps.py' or use --include-unknown-gap."
+                    "Fetch structures with 'aiida-gw fetch-pbev1' (includes MC2D band gaps) or use --include-unknown-gap."
                 )
                 raise typer.Exit(1)
 

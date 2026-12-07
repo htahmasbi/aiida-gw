@@ -8,8 +8,8 @@ group at a time.
 
 Usage:
     python group_summary.py                        # every group of the default user
-    python group_summary.py --contains gw_         # only groups whose label matches
-    python group_summary.py --label gw_runs_2el6   # specific groups only
+    python group_summary.py --contains gw2026      # only groups whose label matches
+    python group_summary.py --label gw2026_pilot   # specific groups only
     python group_summary.py --nonempty             # skip groups with no workchains
     python group_summary.py --csv summary.csv      # additionally write CSV
 """
@@ -19,9 +19,10 @@ import csv
 import sys
 from collections import Counter
 
-from aiida.manage.configuration import load_profile
+sys.path.insert(0, __import__("os").path.dirname(__file__))
+from _common import load_profile_from_config  # noqa: E402
 
-load_profile()
+load_profile_from_config()
 
 from aiida import orm
 

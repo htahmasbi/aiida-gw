@@ -193,9 +193,11 @@ def main(argv=None):
 
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
 
-    from aiida import load_profile, orm
+    from aiida import orm
 
-    load_profile()
+    from _common import load_profile_from_config
+
+    load_profile_from_config()
 
     failures = 0
     for pk in args.pks:

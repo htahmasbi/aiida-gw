@@ -1,26 +1,30 @@
 #!/usr/bin/env python3
-"""Extract GW calculation summaries (gaps, wall time, energies) from an AiiDA profile.
+"""Extract GW results (gaps, band-edge reliability, MC2D metadata, wall time) from the AiiDA profile.
 
-Tabulates every GwWorkChain in the database, similar in spirit to utils/extract.py,
-but for GW band-structure results instead of MD training data.
+Tabulates every GwWorkChain (or those of a group) with the indirect/direct gaps at all levels,
+the analytic-continuation reliability of the G0W0 band edges, the structure's MC2D id, PBE gap
+and magnetic state, the CP2K revision and the computer. The CSV/JSON output is the starting
+point for analysing a screening campaign.
 
-Usage:
-    python extract_gw.py                     # human-readable table of finished runs
-    python extract_gw.py --running           # include still-running workchains
-    python extract_gw.py --pks 358 421       # restrict to specific workchain PKs
-    python extract_gw.py --group ht_runs     # only workchains in a given Group
-    python extract_gw.py --csv gw.csv        # additionally write CSV
-    python extract_gw.py --json gw.json      # additionally write JSON
+Usage (from the repository root, in the aiida environment):
+    python utils/extract_gw.py                          # table of finished runs
+    python utils/extract_gw.py --running                # include still-running workchains
+    python utils/extract_gw.py --pks 358 421            # restrict to specific workchain PKs
+    python utils/extract_gw.py --group gw2026_2el_1     # only workchains in a given Group
+    python utils/extract_gw.py --csv gw.csv             # additionally write CSV (all columns)
+    python utils/extract_gw.py --json gw.json           # additionally write JSON
 """
 
 import argparse
 import csv
 import json
+import os
 import sys
 
-from aiida.manage.configuration import load_profile
+sys.path.insert(0, os.path.dirname(__file__))
+from _common import load_profile_from_config  # noqa: E402
 
-load_profile()
+load_profile_from_config()
 
 from aiida.orm import CalcJobNode, Group, ProcessNode, QueryBuilder
 
@@ -30,9 +34,12 @@ GAP_KEYS = {
     "scf_gap_indirect": "scf_gap",
     "scf_soc_gap_indirect": "scf_soc_gap",
     "g0w0_gap_indirect": "g0w0_gap",
+    "g0w0_gap_direct": "g0w0_gap_direct",
     "g0w0_soc_gap_indirect": "g0w0_soc_gap",
+    "g0w0_soc_gap_direct": "g0w0_soc_gap_direct",
     "hf_gap_direct": "hf_gap",
 }
+STRUCTURE_EXTRAS = ("mc2d_id", "band_gap", "magnetic_state", "structure_uuid")
 EXTRA_PARAM_KEYS = ("g0w0_vbm", "g0w0_cbm", "energy", "nwarnings")
 PHYSICS_LEVELS = ("scf", "scf_soc", "g0w0", "g0w0_soc", "hf")
 
@@ -141,6 +148,10 @@ def _physics_summary(params):
 
 
 def _formula(wc):
+    try:
+        return wc.inputs.structure.get_formula()
+    except Exception:
+        pass
     for node in _output_nodes(_last_calcjob(wc), "output_structure"):
         try:
             return node.get_formula()
@@ -154,8 +165,7 @@ def collect_runs(pks=None, group_label=None, include_running=False, ok_only=Fals
 
     ``pks`` overrides ``group_label`` rather than intersecting with it, so a
     single stuck workchain can be inspected without knowing which group holds
-    it. This matches how classify_300s.py treats the two options.
-    """
+    it.     """
     builder = QueryBuilder().append(
         ProcessNode,
         filters={"attributes.process_label": WORKCHAIN_LABEL},
@@ -201,6 +211,18 @@ def collect_runs(pks=None, group_label=None, include_running=False, ok_only=Fals
         for key in EXTRA_PARAM_KEYS:
             value = params.get(key)
             row[key] = float(value) if isinstance(value, (int, float)) else value
+        structure = wc.inputs.structure if "structure" in wc.inputs else None
+        row["nsites"] = len(structure.sites) if structure is not None else None
+        for key in STRUCTURE_EXTRAS:
+            row[f"mc2d_{key}" if key in ("band_gap", "magnetic_state") else key] = (
+                structure.base.extras.get(key, None) if structure is not None else None
+            )
+        for level in ("g0w0", "g0w0_soc"):
+            edges = params.get(f"{level}_band_edges") or {}
+            row[f"{level}_edges_reliable"] = edges.get("edges_reliable")
+        row["cp2k_revision"] = params.get("cp2k_revision")
+        calc = _last_calcjob(wc)
+        row["computer"] = calc.computer.label if calc is not None and calc.computer else None
         rows.append(row)
     return rows
 
@@ -235,8 +257,10 @@ def write_csv(rows, path):
     if not rows:
         print(f"No data, not writing {path}")
         return
-    fields = ["pk", "calc", "label", "ctime", "status", "physics_ok", "physics_issues", "params_note", "wall_s", "formula", "nwarnings"]
+    fields = ["pk", "calc", "label", "ctime", "status", "physics_ok", "physics_issues", "params_note", "wall_s",
+              "formula", "nsites", "mc2d_id", "mc2d_band_gap", "mc2d_magnetic_state", "structure_uuid", "nwarnings"]
     fields += list(GAP_KEYS.values()) + ["g0w0_vbm", "g0w0_cbm", "energy"]
+    fields += ["g0w0_edges_reliable", "g0w0_soc_edges_reliable", "cp2k_revision", "computer"]
     with open(path, "w", newline="", encoding="utf-8") as handle:
         writer = csv.DictWriter(handle, fieldnames=fields, extrasaction="ignore")
         writer.writeheader()

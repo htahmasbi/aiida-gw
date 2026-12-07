@@ -4,11 +4,19 @@
 ![AiiDA Version](https://img.shields.io/badge/AiiDA-≥%202.5-orange)
 [![CI](https://github.com/htahmasbi/aiida-gw/actions/workflows/ci.yml/badge.svg)](https://github.com/htahmasbi/aiida-gw/actions/workflows/ci.yml)
 
-AiiDA plugin for CP2K GW workflows targeting 2D materials.
+AiiDA workflows for high-throughput G0W0 (+SOC) band gaps of 2D materials with CP2K.
 
-Requires CP2K >= 2026.2 (periodic RI-RS GW with `AUTO_RI`; validated with revision `d002a77`). 2D layers are placed in the XY plane with vacuum along Z.
+- **CP2K:** ≥ 2026.2 periodic RI-RS GW with `AUTO_RI` (validated with revision `d002a77`).
+  DFT ground state, G0W0, G0W0+SOC, DOS and band structures come from one CP2K run.
+- **Structures:** 2D materials from the Materials Cloud MC2D database (pbe-v1), layers placed
+  in the XY plane with vacuum along Z.
+- **Clusters:** several SLURM clusters (here otus and rosi) from one configuration; resources
+  are chosen automatically from the structure size.
+- **Settings:** aug-TZVP-MOLOPT-GTH-tier-1, GPW, `RI_AO_RATIO 4`, `RS_AO_RATIO 10`, k-mesh
+  density 0.145 Å⁻¹ (16×16 for MoS2). The choice is based on the benchmark in
+  [cp2k-gw-2d-rirs-benchmark](https://github.com/htahmasbi/cp2k-gw-2d-rirs-benchmark).
 
-Forked from [aiida-datagen](https://github.com/hmhoseini/aiida-datagen), refactored to focus on GW calculations with CP2K only.
+Forked from [aiida-datagen](https://github.com/hmhoseini/aiida-datagen).
 
 ## Installation
 
@@ -18,150 +26,147 @@ cd aiida-gw
 pip install -e .
 ```
 
-## Configuration
+One-time AiiDA setup (PostgreSQL + RabbitMQ required), then the computers and codes:
 
-Create a `.env` file or set environment variables.
+```bash
+bash utils/setup_profile.sh gw2d_cp2k
+bash utils/setup_cluster.sh otus
+bash utils/setup_cluster.sh rosi
+```
 
-| Variable | Default | Description |
-| :--- | :---: | :--- |
-| **AiiDA Core** | | |
-| `AIIDA_PROFILE` | *Optional*, default `None` | AiiDA profile name |
-| `CODE_LABEL` | `cp2k@localhost` | Code label for CP2K |
-| **Cluster Resources** | | |
-| `METADATA_OPTIONS__NUM_MACHINES` | `1` | Number of compute nodes |
-| `METADATA_OPTIONS__NUM_MPIPROCS_PER_MACHINE` | `8` | MPI processes per node |
-| `METADATA_OPTIONS__MAX_WALLCLOCK_SECONDS` | `36000` | Max wallclock time in seconds (10 hours) |
-| `METADATA_OPTIONS__CPUS_PER_TASK` | *Optional* | CPUs per task ($\rightarrow$ `#SBATCH --cpus-per-task`) |
-| `METADATA_OPTIONS__MEMORY_PER_MACHINE` | *Optional* | Memory per node (e.g., `600G` or `38400M` $\rightarrow$ `#SBATCH --mem`) |
-| `METADATA_OPTIONS__PARTITION` | *Optional* | SLURM partition ($\rightarrow$ `#SBATCH --partition`) |
-| **CP2K Physics** | | |
-| `CP2K__CUTOFF` (and/or `GW__CUTOFF`) | `500` | CP2K plane-wave cutoff (Ry) |
-| `CP2K__REL_CUTOFF` (and/or `GW__REL_CUTOFF`) | `50` | Relative cutoff (Ry) |
-| `CP2K__KPOINTS_MESH` | *Optional* | Ground-state K-point mesh |
-| `GW__VACUUM` | `20` | Vacuum gap (Å) |
-| `GW__SUPERCELL` | *Optional* | Supercell dimensions ($x, y, z$) |
-| `GW__KPOINTS_MESH` | *Optional* | GW step K-point mesh |
-| `GW__KPOINTS_W_MESH` | *Optional* | GW KPOINTS_W mesh (default: same as the DFT k-mesh) |
-| `GW__PERIODIC` | `XY` | Poisson solver periodicity (`XY` for 2D with vacuum along Z, `XYZ` for bulk) |
-| `GW__POISSON_SOLVER` | `ANALYTIC` | Poisson solver (`ANALYTIC` for 2D slabs) |
-| `GW__CELL_PERIODIC` | `XY` | Cell periodicity; periodic RI-RS GW requires `XY` or `XYZ` |
-| `GW__QS_METHOD` | `GPW` | `GPW` or `GAPW` |
-| `GW__RI_AO_RATIO` | `4` | `&AUTO_RI RI_AO_RATIO`; unset disables AUTO_RI (then `RI_AUX` from the RI basis file) |
-| `GW__RS_AO_RATIO` | `10` | `&RI_RS/&GRID_OPTIMIZATION RS_AO_RATIO` |
-| `GW__NUM_TIME_FREQ` | `30` | `NUM_TIME_FREQ_POINTS` |
-| `GW__GW_EXTRA` / `GW__INPUT_OVERRIDES` | `{}` | Raw CP2K keywords merged into `&GW` / the whole input |
-| **Files & Basis Sets** | | |
-| `GW__RESOLVE_FROM_FILES` | `True` | Automatically resolve orbital/potential/RI from data files |
-| `GW__ORB_BASIS` | `aug-SZV-MOLOPT-GTH-tier-1` or `-2` | Orbital basis set name |
-| `GW__BASIS_SET_FILE` | `BASIS_GTH_MOLOPT_AUG_for_excited_states` | Primary orbital basis set file (cluster path) |
-| `GW__RI_BASIS_SET_FILE` | `BASIS_GTH_MOLOPT_AUG_for_excited_states_RI` | RI basis set file; only used when AUTO_RI is off |
-| `GW__POTENTIAL_FILE` | `POTENTIAL_UZH` or `GTH_POTENTIALS` | Potential file (cluster path) |
-| `GW__RI_BASIS_ACCURACY_TARGET` | *Optional* | Numerical accuracy target for automated RI selection |
-| `GW__CUBE_FILES` | `["V_HARTREE_CUBE"]` | Write `V_HARTREE_CUBE`,`E_DENSITY_CUBE`, or other cube files |
+## Configuration: `config.toml`
 
-Alternatively, place a ``config.toml`` file in the project root, ``~/.config/aiida-gw/``,
-or the current directory:
+All settings live in `config.toml` (searched in the current directory, the repository root, and
+`~/.config/aiida-gw/`); `aiida-gw config-show` prints the resolved values. Main blocks:
 
 ```toml
-[metadata_options]
-num_machines = 2
-num_mpiprocs_per_machine = 64
-max_wallclock_seconds = 86400
-cpus_per_task = 8
-memory_per_machine = "600G"
-partition = "cpu-genoa"
+aiida_profile = "gw2d_cp2k"
+default_cluster = "otus"                 # select another with: aiida-gw --cluster rosi ...
 
-[gw]
-basis_set_file = "/path/to/BASIS_GTH_MOLOPT_AUG_for_excited_states"
-ri_basis_set_file = "/path/to/BASIS_GTH_MOLOPT_AUG_for_excited_states_RI"
-potential_file = "/path/to/POTENTIAL_UZH"
-orb_basis = "aug-SZV-MOLOPT-GTH-tier-1"
-resolve_from_files = true
-ri_basis_accuracy_target = 1e-5
-kpoints_distance = 0.145   # 16x16x1 for MoS2; KPOINTS_W defaults to the same mesh
-ri_ao_ratio = 4
-rs_ao_ratio = 10
-vacuum = 20.0
-supercell = [1, 1, 1]
-periodic = "XY"
-cell_periodic = "XY"
-cube_files = ["V_HARTREE_CUBE", "E_DENSITY_CUBE"]  # empty [] to disable
+[clusters.otus]
+code_label = "cp2k-d002a77@otusl"
+[clusters.otus.metadata_options]         # base resources (also the "small" class)
+num_mpiprocs_per_machine = 8
+cpus_per_task = 4
+memory_per_machine = "250G"
+partition = "normal"
+account = "hpc-prf-nniap"
+
+[[clusters.otus.resource_classes]]       # first match by number of atoms wins
+name = "small"
+max_sites = 10
+[[clusters.otus.resource_classes]]
+name = "large"                           # 11-40 atoms: one exclusive node, all cores and memory
+max_sites = 40
+num_mpiprocs_per_machine = 48
+exclusive = true
+memory_per_machine = "0"
+[[clusters.otus.resource_classes]]
+name = "huge"                            # > 40 atoms: two exclusive nodes
+num_machines = 2
+num_mpiprocs_per_machine = 48
+exclusive = true
+memory_per_machine = "0"
+
+[gw]                                     # physics, shared by all clusters
+orb_basis = "aug-TZVP-MOLOPT-GTH-tier-1"
+kpoints_distance = 0.145                 # 1/Å incl. 2π; KPOINTS_W = same mesh unless set
+ri_ao_ratio = 4                          # &AUTO_RI (no RI_AUX basis file needed)
+rs_ao_ratio = 10                         # &RI_RS/&GRID_OPTIMIZATION
+qs_method = "GPW"
+cutoff = 500
+rel_cutoff = 100
+eps_scf = 1.0e-8
+vacuum = 20.0                            # cell length along Z ...
+min_vacuum_gap = 12.0                    # ... at least layer thickness + 12 Å
+cube_files = ["V_HARTREE_CUBE"]
+basis_set_file = "/path/to/BASIS_GTH_MOLOPT_AUG_for_excited_states_fixed"
+potential_file = "/path/to/GTH_SOC_POTENTIALS"
+# any other CP2K keyword: [gw.gw_extra] (merged into &GW) or [gw.input_overrides]
 ```
+
+The basis and potential files are read on the submitting machine and copied into every
+calculation directory, so the stored provenance contains them.
 
 ## Usage
 
 ```bash
-# Show configuration
-aiida-gw config-show
+# 1. Fetch MC2D pbe-v1 structures (with PBE gaps, magnetic state, MC2D ids) into JSON files
+aiida-gw fetch-pbev1 --nelements 2 --min-band-gap 0.05 --include-unknown-gap \
+    --structures-per-file 50 --output structures_pbev1_20261204 \
+    --overview-json structures_pbev1_20261204/overview.json \
+    --structure-uuids-json structures_pbev1_20261204/uuids.json
 
-# Run a single-point calculation
-aiida-gw run --mode single-point --structure structure.cif --code cp2k@localhost
+# 2. Check what will run (supported elements, sizes/resource classes, storage)
+python utils/precheck_ht.py structures_pbev1_20261204/mc2d_2elements_1.json --exclude-magnetic
 
-# Run a relaxation
-aiida-gw run --mode relax --structure structure.cif --code cp2k@localhost
+# 3. Submit a batch into a group (otus by default; add --cluster rosi for rosi)
+aiida-gw run --mode gw --json-files structures_pbev1_20261204/mc2d_2elements_1.json \
+    --exclude-magnetic --max-structures 100 --run-group gw2026_2el_1
 
-# Run GW calculation
-aiida-gw run --mode gw --structure structure.cif --code cp2k@localhost --vacuum 20 --supercell 3,3,1
-
-# Run GW with explicit k-points
-aiida-gw run --mode gw --structure bn.cif --kpoints 6,1,6 --kpoints-w 6,1,6
-
-# Fetch structures from MC2D via OPTIMADE (with element exclusion)
-aiida-gw fetch --group mc2d_structures --max 10 --elements B,N
-aiida-gw fetch --group gw_ready --max 50 --exclude-elements La,Ce,Pr,Nd,Pm,Sm,Eu,Gd,Tb,Dy,Ho,Er,Tm,Yb,Lu
-
-# Save all MC2D structures grouped by element count into JSON files
-aiida-gw fetch-json --output ./structures
-
-# Run GW on OPTIMADE structures (auto-detects unsupported elements from data files)
-aiida-gw run --mode gw --group mc2d_structures --code cp2k@localhost
-
-# Run GW with explicit element exclusion
-aiida-gw run --mode gw --group mc2d_structures --code cp2k@localhost --exclude-elements La,Ce,Pr
-
-# Run GW with reading from JSON files
-aiida-gw run --mode gw --code cp2k@localhost --elements As --max-structures 1 --json-files ./structure.json
-
-# See G0W0 band-gaps 
-aiida-gw results --run-group gw_test_runs
+# 4. Monitor, resubmit, export
+python utils/group_summary.py --contains gw2026
+python utils/run_report.py --group gw2026_2el_1 --failed-only
+python utils/resubmit.py --group gw2026_2el_1 --reason no_output --to-group gw2026_2el_1 --dry-run
+python utils/extract_gw.py --group gw2026_2el_1 --csv gw2026_2el_1.csv
 ```
 
-## Project Structure
+A single structure file (CIF, POSCAR, ...) can be run with
+`aiida-gw run --mode gw --structure file.cif --run-group <group>`.
+
+Structures with elements not covered by the basis/potential files and open-shell structures
+(odd electron count) are skipped automatically; `--exclude-magnetic` also skips entries that are
+ferro-/antiferromagnetic in MC2D (the GW runs are closed-shell).
+
+See [`utils/README.md`](utils/README.md) for all helper scripts.
+
+## Results
+
+Each `GwWorkChain` stores `output_parameters` with, among others:
+
+- `scf_*`, `scf_soc_*`, `g0w0_*`, `g0w0_soc_*`, `hf_*`: `vbm`, `cbm`, `gap_indirect`, `gap_direct` (eV)
+- `bandstructure_{dft,dft_soc,g0w0,g0w0_soc}`: k-points and eigenvalues along the band path
+- `g0w0_band_edges`, `g0w0_soc_band_edges`: band edges and whether the analytic continuation
+  flagged them unreliable (`*`/`m` markers of CP2K)
+- `gw_ac_stats`: CP2K's analytic-continuation statistics; `cp2k_revision`
+- `scf_dos`, `g0w0_dos`, `scf_soc_dos`, `g0w0_soc_dos`
+
+The input structure carries the MC2D metadata as extras (`mc2d_id`, `band_gap` = PBE gap from
+MC2D, `magnetic_state`, `structure_uuid`).
+
+## Notes for running on HPC
+
+- **Memory:** CP2K's RI-RS GW sizes its buffers from the node-wide free memory and ignores
+  `MEMORY_PER_PROC`. On shared nodes larger cells are then killed for exceeding the job's memory,
+  which is why the `large`/`huge` resource classes use exclusive nodes.
+- **MPI binding on rosi:** ranks must be pinned
+  (`--map-by ppr:<ranks>:node:PE=<threads> --bind-to core`, ~12× faster); `setup_cluster.sh` sets
+  this up.
+- **Network:** AiiDA needs a stable ssh connection to the clusters. If the connection drops, AiiDA
+  pauses the affected calculations after 5 failed attempts; resume them with
+  `verdi process play --all` once the connection is back.
+- **Disk:** each run stores ~10–60 MB (mostly the Hartree cube). Compress the repository
+  regularly: `verdi daemon stop && verdi storage maintain --full --compress && verdi daemon start`.
+
+## Project structure
 
 ```
-aiida-gw/
-├── aiida_gw/
-│   ├── cli.py                  # Typer CLI entry point
-│   ├── core/
-│   │   ├── config.py           # Pydantic configuration
-│   │   ├── builders.py         # CP2K input builder (protocol-driven)
-│   │   ├── enums.py            # Calculation modes
-│   │   ├── exceptions.py       # Custom exceptions
-│   │   └── logging.py          # Python logging setup
-│   ├── codes/
-│   │   └── cp2k/
-│   │       ├── __init__.py     # Exports CP2K_FILES_PATH
-│   │       ├── cp2k_parsers.py # AiiDA output parsers
-│   │       ├── parsers.py      # CP2K output parsing utilities
-│   │       ├── data_reader.py  # CP2K data file reader (basis/potential/RI resolution)
-│   │       └── cp2k_files/     # Protocol YAMLs, basis sets, pseudopotentials
-│   ├── datasets/
-│   │   ├── mc2d_optimade.py    # OPTIMADE structure fetcher
-│   ├── transformations/
-│   │   └── structures.py       # 2D structure helpers (vacuum, rotation, supercell)
-│   └── workflows/
-│       ├── single_point.py     # SinglePointWorkChain
-│       ├── relaxation.py       # RelaxWorkChain
-│       └── gw.py               # GwWorkChain
-├── setup.json
-└── README.md
+aiida_gw/
+├── cli.py                     # aiida-gw command line (fetch-pbev1, run, results, config-show)
+├── core/
+│   ├── config.py              # config.toml model: clusters, resource classes, GW settings
+│   └── builders.py            # CP2K GW input builder (protocol + config)
+├── codes/cp2k/
+│   ├── parsers.py             # CP2K output / band-structure / DOS parsing
+│   ├── cp2k_parsers.py        # AiiDA parser
+│   ├── data_reader.py         # basis/potential file lookup
+│   └── cp2k_files/protocol_GW.yml
+├── datasets/mc2d_pbev1.py     # MC2D pbe-v1 fetcher
+├── transformations/structures.py  # 2D layer preparation (XY plane, vacuum along Z)
+└── workflows/gw.py            # GwWorkChain
+utils/                         # setup, pre-check, monitoring, resubmission, export
+tests/
 ```
-
-## Workflows
-
-- **SinglePointWorkChain** — Single-point energy/force calculation using `Cp2kBaseWorkChain`
-- **RelaxWorkChain** — Geometry relaxation using `Cp2kBaseWorkChain`
-- **GwWorkChain** — GW calculation (SCF → G0W0 (+SOC) in one CP2K run) with structure preparation (vacuum, supercell)
 
 ## License
 

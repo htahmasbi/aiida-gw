@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 from pymatgen.core import Lattice, Structure
 
-UTIL_PATH = Path(__file__).resolve().parents[1] / "utils" / "annotate_mc2d_bandgaps.py"
+UTIL_PATH = Path(__file__).resolve().parents[1] / "utils" / "legacy" / "annotate_mc2d_bandgaps.py"
 SPEC = importlib.util.spec_from_file_location("annotate_mc2d_bandgaps", UTIL_PATH)
 crosswalk = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(crosswalk)
