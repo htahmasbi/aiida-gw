@@ -34,6 +34,11 @@ class MetadataOptions(BaseModel):
         default=None,
         description="SLURM accounting project for job charging. When set, passed as #SBATCH --account=.",
     )
+    exclusive: bool = Field(
+        default=False,
+        description="Request whole nodes (#SBATCH --exclusive). Needed for larger RI-RS GW runs: CP2K "
+        "sizes its buffers from the node-wide free memory, which is only correct on an exclusive node.",
+    )
 
     @field_validator("partition")
     @classmethod
@@ -109,6 +114,8 @@ class MetadataOptions(BaseModel):
             scheduler_lines.append(f"#SBATCH --partition={self.partition}")
         if self.account:
             scheduler_lines.append(f"#SBATCH --account={self.account}")
+        if self.exclusive:
+            scheduler_lines.append("#SBATCH --exclusive")
         if scheduler_lines:
             result["custom_scheduler_commands"] = "\n".join(scheduler_lines) + "\n"
         return result
@@ -231,15 +238,8 @@ class GwConfig(BaseModel):
     memory_per_proc: float | None = Field(
         default=None,
         gt=0,
-        description="GW.MEMORY_PER_PROC in GB. None: derived from the job's memory request "
-        "(memory_per_machine / num_mpiprocs_per_machine * memory_fraction). CP2K's own detection "
-        "reads the node's physical memory, not the SLURM limit, and oversubscribes on shared nodes.",
-    )
-    memory_fraction: float = Field(
-        default=0.7,
-        gt=0,
-        le=1,
-        description="Fraction of the per-rank memory request given to GW when memory_per_proc is derived.",
+        description="GW.MEMORY_PER_PROC in GB, written only when set. Note: CP2K's RI-RS GW ignores it "
+        "and detects the node-wide free memory instead; use exclusive nodes for large systems.",
     )
     eps_filter: float | None = Field(default=None, gt=0, description="GW.EPS_FILTER (CP2K default 1e-8).")
     regularization_ri: float | None = Field(
@@ -358,12 +358,44 @@ class GwConfig(BaseModel):
         return self
 
 
+class ResourceClass(BaseModel):
+    """Scheduler resources for structures up to ``max_sites`` atoms (``None`` = no upper limit).
+
+    All other keys override ``metadata_options`` (e.g. num_machines, num_mpiprocs_per_machine,
+    cpus_per_task, memory_per_machine, exclusive, max_wallclock_seconds).
+    """
+
+    model_config = {"extra": "allow"}
+
+    name: str = "default"
+    max_sites: int | None = Field(default=None, ge=1)
+
+
 class ProjectConfig(BaseSettings):
     model_config = {"env_nested_delimiter": "__", "extra": "ignore"}
 
     code_label: str = Field(default="cp2k@localhost")
     aiida_profile: str | None = None
     cluster: str | None = Field(default=None, description="Selected [clusters.<name>] section, if any.")
+    resource_classes: list[ResourceClass] = Field(
+        default_factory=list,
+        description="Size-dependent scheduler resources, checked in order; the first class with "
+        "nsites <= max_sites (or max_sites unset) overrides metadata_options.",
+    )
+
+    def resource_class_for(self, nsites: int) -> ResourceClass | None:
+        for rc in self.resource_classes:
+            if rc.max_sites is None or nsites <= rc.max_sites:
+                return rc
+        return None
+
+    def metadata_for(self, nsites: int) -> MetadataOptions:
+        """metadata_options with the overrides of the resource class matching *nsites* atoms."""
+        rc = self.resource_class_for(nsites)
+        if rc is None:
+            return self.metadata_options
+        overrides = rc.model_dump(exclude={"name", "max_sites"})
+        return MetadataOptions.model_validate({**self.metadata_options.model_dump(), **overrides})
     cp2k: Cp2kConfig = Field(default_factory=Cp2kConfig)
     gw: GwConfig = Field(default_factory=GwConfig)
     metadata_options: MetadataOptions = Field(default_factory=MetadataOptions)

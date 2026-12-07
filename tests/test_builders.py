@@ -573,31 +573,55 @@ class TestRetrieveList:
 
 
 
-class TestGwMemoryPerProc:
+class TestResourceClasses:
     @staticmethod
-    def _cfg(mem, ranks=8, **gw):
-        from aiida_gw.core.config import GwConfig, MetadataOptions, ProjectConfig
+    def _cfg():
+        from aiida_gw.core.config import MetadataOptions, ProjectConfig, GwConfig
 
-        return ProjectConfig(metadata_options=MetadataOptions(memory_per_machine=mem, num_mpiprocs_per_machine=ranks),
-                             gw=GwConfig(resolve_from_files=False, **gw))
+        return ProjectConfig(
+            metadata_options=MetadataOptions(num_mpiprocs_per_machine=8, cpus_per_task=4, memory_per_machine="250G",
+                                             partition="normal", max_wallclock_seconds=3600),
+            gw=GwConfig(resolve_from_files=False),
+            resource_classes=[
+                {"name": "small", "max_sites": 10},
+                {"name": "large", "max_sites": 40, "num_mpiprocs_per_machine": 48, "memory_per_machine": "0", "exclusive": True},
+                {"name": "huge", "num_machines": 2, "num_mpiprocs_per_machine": 48, "memory_per_machine": "0", "exclusive": True},
+            ],
+        )
 
-    def test_derived_from_slurm_request(self):
-        assert Cp2kBuilder(self._cfg("250G")).gw_memory_per_proc() == pytest.approx(21.9)
+    def test_class_selection(self):
+        cfg = self._cfg()
+        assert [cfg.resource_class_for(n).name for n in (3, 10, 11, 40, 41, 200)] == ["small", "small", "large", "large", "huge", "huge"]
 
-    def test_mb_and_ranks(self):
-        assert Cp2kBuilder(self._cfg("512000", ranks=16, memory_fraction=0.5)).gw_memory_per_proc() == 16.0
+    def test_small_keeps_base_options(self):
+        opts = self._cfg().metadata_for(5).to_dict()
+        assert opts["resources"] == {"num_machines": 1, "num_mpiprocs_per_machine": 8}
+        assert "--exclusive" not in opts["custom_scheduler_commands"]
+        assert "#SBATCH --mem=250G" in opts["custom_scheduler_commands"]
 
-    def test_explicit_value_wins(self):
-        assert Cp2kBuilder(self._cfg("250G", memory_per_proc=40)).gw_memory_per_proc() == 40
+    def test_large_is_exclusive_full_memory(self):
+        opts = self._cfg().metadata_for(24).to_dict()
+        assert opts["resources"] == {"num_machines": 1, "num_mpiprocs_per_machine": 48}
+        cmds = opts["custom_scheduler_commands"]
+        assert "#SBATCH --exclusive" in cmds and "#SBATCH --mem=0" in cmds and "#SBATCH --partition=normal" in cmds
+        assert "#SBATCH --cpus-per-task=4" in cmds and opts["max_wallclock_seconds"] == 3600
 
-    def test_unset_or_zero_memory_leaves_cp2k_default(self):
-        assert Cp2kBuilder(self._cfg(None)).gw_memory_per_proc() is None
-        assert Cp2kBuilder(self._cfg("0")).gw_memory_per_proc() is None
+    def test_huge_uses_two_nodes(self):
+        assert self._cfg().metadata_for(58).to_dict()["resources"]["num_machines"] == 2
 
-    def test_written_to_gw_section(self, cp2k_code, structure_from_ase):
+    def test_no_classes_means_base_options(self):
+        from aiida_gw.core.config import ProjectConfig
+
+        cfg = ProjectConfig()
+        assert cfg.metadata_for(100) == cfg.metadata_options
+
+    def test_builder_applies_class(self, cp2k_code, structure_from_ase):
         from ase import Atoms
 
-        s = structure_from_ase(Atoms("HH", positions=[(0, 0, 0), (0.74, 0, 0)], cell=[10, 10, 10], pbc=True))
-        b = Cp2kBuilder(self._cfg("250G")).build_gw_inputs(structure=s, code=cp2k_code, kpoints_mesh=[2, 2, 1])
-        gw = b.cp2k.parameters.get_dict()["FORCE_EVAL"]["PROPERTIES"]["BANDSTRUCTURE"]["GW"]
-        assert gw["MEMORY_PER_PROC"] == pytest.approx(21.9)
+        cfg = self._cfg()
+        atoms = Atoms("H24", positions=[(i % 6 * 1.2, i // 6 * 1.2, 10) for i in range(24)], cell=[8, 6, 20], pbc=True)
+        b = Cp2kBuilder(cfg).build_gw_inputs(structure=structure_from_ase(atoms), code=cp2k_code, kpoints_mesh=[2, 2, 1])
+        opts = b.cp2k.metadata.options
+        assert opts["resources"]["num_mpiprocs_per_machine"] == 48
+        assert "--exclusive" in opts["custom_scheduler_commands"]
+        assert b.cp2k.metadata.description == "resource class large (24 atoms)"

@@ -236,3 +236,26 @@ orb_basis = "aug-TZVP-MOLOPT-GTH-tier-1"
 
         with pytest.raises(ValueError, match="not defined"):
             load_config(self._write(tmp_path), cluster="hemera")
+
+
+def test_cluster_resource_classes_from_toml(tmp_path, monkeypatch):
+    from aiida_gw.core.config import load_config
+
+    monkeypatch.delenv("AIIDA_GW_CLUSTER", raising=False)
+    path = tmp_path / "config.toml"
+    path.write_text("""
+default_cluster = "otus"
+[clusters.otus.metadata_options]
+num_mpiprocs_per_machine = 8
+[[clusters.otus.resource_classes]]
+name = "small"
+max_sites = 10
+[[clusters.otus.resource_classes]]
+name = "large"
+num_mpiprocs_per_machine = 48
+exclusive = true
+""")
+    cfg = load_config(path)
+    assert [rc.name for rc in cfg.resource_classes] == ["small", "large"]
+    assert cfg.metadata_for(30).exclusive is True and cfg.metadata_for(30).num_mpiprocs_per_machine == 48
+    assert cfg.metadata_for(3).num_mpiprocs_per_machine == 8
