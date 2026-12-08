@@ -6,13 +6,13 @@
 
 AiiDA workflows for high-throughput G0W0 (+SOC) band gaps of 2D materials with CP2K.
 
-- **CP2K:** ≥ 2026.2 periodic RI-RS GW with `AUTO_RI` (validated with revision `d002a77`).
+- **CP2K:** master ≥ `cacc660a7e` (2026-12-08) periodic RI-RS GW with `AUTO_RI` (AUTO_RI fix #6775).
   DFT ground state, G0W0, G0W0+SOC, DOS and band structures come from one CP2K run.
 - **Structures:** 2D materials from the Materials Cloud MC2D database (pbe-v1), layers placed
   in the XY plane with vacuum along Z.
 - **Clusters:** several SLURM clusters (here otus and rosi) from one configuration; resources
   are chosen automatically from the structure size.
-- **Settings:** aug-TZVP-MOLOPT-GTH-tier-1, GPW, `RI_AO_RATIO 4`, `RS_AO_RATIO 10`, k-mesh
+- **Settings:** aug-TZVP-MOLOPT-GTH-tier-1, GPW, `RI_AO_RATIO 3`, `RS_AO_RATIO 10`, k-mesh
   density 0.145 Å⁻¹ (16×16 for MoS2). The choice is based on the benchmark in
   [cp2k-gw-2d-rirs-benchmark](https://github.com/htahmasbi/cp2k-gw-2d-rirs-benchmark).
 
@@ -71,7 +71,7 @@ memory_per_machine = "0"
 [gw]                                     # physics, shared by all clusters
 orb_basis = "aug-TZVP-MOLOPT-GTH-tier-1"
 kpoints_distance = 0.145                 # 1/Å incl. 2π; KPOINTS_W = same mesh unless set
-ri_ao_ratio = 4                          # &AUTO_RI (no RI_AUX basis file needed)
+ri_ao_ratio = 3                          # &AUTO_RI (no RI_AUX basis file needed)
 rs_ao_ratio = 10                         # &RI_RS/&GRID_OPTIMIZATION
 qs_method = "GPW"
 cutoff = 500

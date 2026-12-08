@@ -120,7 +120,7 @@ mixing_nbroyden = 8
 # --- GW (&PROPERTIES/&BANDSTRUCTURE/&GW)
 num_time_freq = 30
 ri_rs = true
-ri_ao_ratio = 4                    # &AUTO_RI RI_AO_RATIO  (benchmark: 3 vs 4 differ <= ~0.02 eV)
+ri_ao_ratio = 3                    # &AUTO_RI RI_AO_RATIO; CP2K cacc660a7e: 3 vs 5 within 8 meV (6 materials), ~0.7-1.0x the cost of 4
 rs_ao_ratio = 10                   # &RI_RS/&GRID_OPTIMIZATION RS_AO_RATIO (benchmark: 8 vs 10)
 # memory_per_proc is ignored by CP2K's RI-RS GW (it detects node-wide free memory itself);
 # large systems therefore run on exclusive nodes, see resource_classes per cluster.
