@@ -497,3 +497,86 @@ def test_get_supported_elements_no_extra_args_backward_compatible():
     finally:
         for p in (basis, ri, pot):
             Path(p).unlink()
+
+
+class TestBasisPotentialPairing:
+    """Basis and potential must have the same valence charge (CP2K master aborts otherwise)."""
+
+    BASIS = """# test basis
+Pb  aug-TZVP-MOLOPT-GTH-q4-tier-1 aug-TZVP-MOLOPT-GTH-tier-1
+1
+1 0 0 1 1
+ 1.0 1.0
+Se  aug-TZVP-MOLOPT-GTH-q6-tier-1 aug-TZVP-MOLOPT-GTH-tier-1
+1
+1 0 0 1 1
+ 1.0 1.0
+Se  aug-TZVP-MOLOPT-GTH-q24-tier-1 aug-TZVP-MOLOPT-GTH-tier-1-q24
+1
+1 0 0 1 1
+ 1.0 1.0
+Xx  aug-TZVP-MOLOPT-GTH-q9-tier-1 aug-TZVP-MOLOPT-GTH-tier-1
+1
+1 0 0 1 1
+ 1.0 1.0
+Na  aug-TZVP-MOLOPT-GTH-tier-1
+1
+1 0 0 1 1
+ 1.0 1.0
+"""
+    POTENTIALS = """# test potentials
+Pb GTH-PBE-q14 GTH-PBE
+    2    2   10    0
+     0.5 0
+Pb GTH-PBE-q4
+    2    2
+     0.5 0
+Se GTH-PBE-q6 GTH-PBE
+    2    4
+     0.5 0
+Xx GTH-PBE-q3 GTH-PBE
+    3
+     0.5 0
+Na GTH-PBE-q12 GTH-PBE
+    2 10
+     0.5 0
+Na GTH-PBE-q2
+    2
+     0.5 0
+"""
+
+    def _files(self, tmp_path):
+        b = tmp_path / "BASIS"
+        p = tmp_path / "POT"
+        b.write_text(self.BASIS)
+        p.write_text(self.POTENTIALS)
+        return str(b), str(p)
+
+    def test_pb_gets_matching_small_core_pair(self, tmp_path):
+        from aiida_gw.codes.cp2k.data_reader import resolve_basis_and_potential
+
+        b, p = self._files(tmp_path)
+        assert resolve_basis_and_potential(b, p, "Pb", "aug-TZVP-MOLOPT-GTH-tier-1", "PBE") == (
+            "aug-TZVP-MOLOPT-GTH-q4-tier-1", "GTH-PBE-q4")
+
+    def test_first_basis_with_matching_potential(self, tmp_path):
+        from aiida_gw.codes.cp2k.data_reader import resolve_basis_and_potential
+
+        b, p = self._files(tmp_path)
+        assert resolve_basis_and_potential(b, p, "Se", "aug-TZVP-MOLOPT-GTH-tier-1", "PBE") == (
+            "aug-TZVP-MOLOPT-GTH-q6-tier-1", "GTH-PBE-q6")
+
+    def test_no_matching_potential_means_unsupported(self, tmp_path):
+        from aiida_gw.codes.cp2k.data_reader import get_supported_elements, resolve_basis_and_potential
+
+        b, p = self._files(tmp_path)
+        assert resolve_basis_and_potential(b, p, "Xx", "aug-TZVP-MOLOPT-GTH-tier-1", "PBE") == (None, None)
+        assert "Xx" not in get_supported_elements(b, None, p, orb_basis="aug-TZVP-MOLOPT-GTH-tier-1", xc_functional="PBE")
+        assert "Pb" in get_supported_elements(b, None, p, orb_basis="aug-TZVP-MOLOPT-GTH-tier-1", xc_functional="PBE")
+
+    def test_basis_names_without_q_keep_largest_q_potential(self, tmp_path):
+        from aiida_gw.codes.cp2k.data_reader import resolve_basis_and_potential
+
+        b, p = self._files(tmp_path)
+        assert resolve_basis_and_potential(b, p, "Na", "aug-TZVP-MOLOPT-GTH-tier-1", "PBE") == (
+            "aug-TZVP-MOLOPT-GTH-tier-1", "GTH-PBE-q12")

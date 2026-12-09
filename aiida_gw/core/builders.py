@@ -114,17 +114,23 @@ def get_kinds_section_qs(
 
         if elem_override:
             orb = elem_override.orb_basis
-            if orb is None:
-                orb = _resolve_orbital_for_element(symbol, gw_config) if resolve_from_files else basis_data.get(symbol)
             pot = elem_override.potential
-            if pot is None:
-                pot = _resolve_potential_for_element(symbol, gw_config, xc_functional=xc_functional) if resolve_from_files else pseudo_data.get(symbol)
+            if resolve_from_files and (orb is None or pot is None):
+                # Resolve the missing part consistently with the given one (same valence charge)
+                pair_orb, pair_pot = _resolve_pair_for_element(
+                    symbol, gw_config, xc_functional=xc_functional, orb_basis=orb or gw_config.orb_basis
+                )
+                orb = orb or pair_orb
+                pot = pot or pair_pot
+            orb = orb if orb is not None else basis_data.get(symbol)
+            pot = pot if pot is not None else pseudo_data.get(symbol)
             ri = elem_override.ri_basis
             if ri is None:
                 ri = _resolve_ri_for_element(symbol, gw_config) if resolve_from_files and not gw_config.auto_ri else None
         elif resolve_from_files:
-            orb = _resolve_orbital_for_element(symbol, gw_config) or basis_data.get(symbol)
-            pot = _resolve_potential_for_element(symbol, gw_config, xc_functional=xc_functional) or pseudo_data.get(symbol)
+            orb, pot = _resolve_pair_for_element(symbol, gw_config, xc_functional=xc_functional)
+            orb = orb or basis_data.get(symbol)
+            pot = pot or pseudo_data.get(symbol)
             ri = None if gw_config.auto_ri else _resolve_ri_for_element(symbol, gw_config)
         else:
             orb = basis_data.get(symbol)
@@ -166,6 +172,26 @@ def _resolve_ri_for_element(symbol: str, gw_config) -> str | None:
         logger.error(f"Could not auto-resolve RI basis for {symbol}: {exc}")
         print(f"Error: Could not auto-resolve RI basis for {symbol}: {exc}", file=sys.stderr)
         return None
+
+
+def _resolve_pair_for_element(
+    symbol: str, gw_config, xc_functional: str | None = None, orb_basis: str | None = None
+) -> tuple[str | None, str | None]:
+    """Orbital basis and potential for *symbol* with matching valence charge (see resolve_basis_and_potential)."""
+    try:
+        from aiida_gw.codes.cp2k.data_reader import resolve_basis_and_potential
+
+        return resolve_basis_and_potential(
+            gw_config.basis_set_file,
+            gw_config.potential_file,
+            symbol,
+            orb_basis=orb_basis or gw_config.orb_basis,
+            xc_functional=xc_functional,
+        )
+    except Exception as exc:
+        logger.error(f"Could not auto-resolve basis/potential for {symbol}: {exc}")
+        print(f"Error: Could not auto-resolve basis/potential for {symbol}: {exc}", file=sys.stderr)
+        return None, None
 
 
 def _resolve_orbital_for_element(symbol: str, gw_config) -> str | None:

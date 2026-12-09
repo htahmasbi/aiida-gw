@@ -170,6 +170,19 @@ def _first_token(name: str) -> str:
     return name.split()[0]
 
 
+def _orbital_candidates(basis_file: str | Path, element: str, orb_basis: str | None = None) -> list[str]:
+    """Names (first token) of the orbital basis entries for *element* matching *orb_basis*, in file order.
+
+    Entries with a ``-SR`` suffix are excluded unless *orb_basis* itself ends with ``-SR``.
+    """
+    entries = list_basis_entries(basis_file, element)
+    if orb_basis:
+        entries = [e for e in entries if orb_basis in e.name]
+        if not orb_basis.endswith("-SR"):
+            entries = [e for e in entries if f"{orb_basis}-SR" not in e.name]
+    return [_first_token(e.name) for e in entries]
+
+
 def resolve_orbital_basis_name(
     basis_file: str | Path,
     element: str,
@@ -179,16 +192,10 @@ def resolve_orbital_basis_name(
 
     When *orb_basis* is given, picks the first entry whose name contains it
     (e.g. ``"aug-SZV-MOLOPT-GTH-tier-1"``). Otherwise returns the first entry.
-
-    Entries with a ``-SR`` suffix are excluded unless *orb_basis* itself ends
-    with ``-SR``.
+    Use :func:`resolve_basis_and_potential` when a matching potential is needed.
     """
-    entries = list_basis_entries(basis_file, element)
-    if orb_basis:
-        entries = [e for e in entries if orb_basis in e.name]
-        if not orb_basis.endswith("-SR"):
-            entries = [e for e in entries if f"{orb_basis}-SR" not in e.name]
-    return _first_token(entries[0].name) if entries else None
+    names = _orbital_candidates(basis_file, element, orb_basis)
+    return names[0] if names else None
 
 
 _Q_RE = re.compile(r"-q(\d+)")
@@ -223,7 +230,10 @@ def get_supported_elements(
         elements &= set(parse_cp2k_data_file(ri_basis_set_file).keys())
     supported = set()
     for element in elements:
-        if resolve_orbital_basis_name(basis_set_file, element, orb_basis=orb_basis) is None:
+        orb, pot = resolve_basis_and_potential(
+            basis_set_file, potential_file, element, orb_basis=orb_basis, xc_functional=xc_functional
+        )
+        if orb is None or pot is None:
             continue
         if ri_basis_set_file is not None and resolve_ri_basis_name(
             ri_basis_set_file,
@@ -231,8 +241,6 @@ def get_supported_elements(
             accuracy_target=accuracy_target,
             orb_basis=orb_basis,
         ) is None:
-            continue
-        if resolve_potential_name(potential_file, element, xc_functional=xc_functional) is None:
             continue
         supported.add(element)
     return supported
@@ -258,14 +266,56 @@ def resolve_potential_name(
     for Na), the one with the **largest** q-number (most valence
     electrons) is selected, which is generally preferred for GW.
     """
-    entries = list_basis_entries(potential_file, element)
-    names = [_first_token(e.name) for e in entries]
-    if xc_functional:
-        pattern = f"GTH-{xc_functional}"
-    if pattern:
-        names = [n for n in names if pattern in n]
+    names = _potential_candidates(potential_file, element, pattern, xc_functional)
     if not names:
         return None
     if len(names) == 1:
         return names[0]
     return max(names, key=_q_number)
+
+
+def _potential_candidates(
+    potential_file: str | Path, element: str, pattern: str | None = "GTH-", xc_functional: str | None = None
+) -> list[str]:
+    names = [_first_token(e.name) for e in list_basis_entries(potential_file, element)]
+    if xc_functional:
+        pattern = f"GTH-{xc_functional}"
+    if pattern:
+        names = [n for n in names if pattern in n]
+    return names
+
+
+def resolve_basis_and_potential(
+    basis_file: str | Path,
+    potential_file: str | Path,
+    element: str,
+    orb_basis: str | None = None,
+    xc_functional: str | None = None,
+) -> tuple[str | None, str | None]:
+    """Return a *consistent* (orbital basis, potential) pair for *element*.
+
+    Basis and pseudopotential must be optimized for the same number of valence electrons;
+    CP2K master aborts otherwise ("optimized for different valence electron numbers"). Basis
+    files that encode it in the name (``aug-TZVP-MOLOPT-GTH-q4-tier-1``, CP2K master
+    ``BASIS_AUG_MOLOPT_GTH``) are matched to the potential with the same ``-qN``: the first
+    candidate basis (file order) that has such a potential wins. E.g. Pb: basis
+    ``...-q4-tier-1`` + ``GTH-PBE-q4`` rather than the largest-q ``GTH-PBE-q14``.
+
+    If no candidate basis has a matching potential, ``(None, None)`` is returned, so the element
+    counts as unsupported instead of producing an input CP2K rejects. Basis names without ``-qN``
+    (older files) cannot be checked: the first basis and :func:`resolve_potential_name` are used.
+    """
+    bases = _orbital_candidates(basis_file, element, orb_basis)
+    potentials = _potential_candidates(potential_file, element, xc_functional=xc_functional)
+    if not bases or not potentials:
+        return None, None
+    if not any(_Q_RE.search(b) for b in bases):
+        return bases[0], resolve_potential_name(potential_file, element, xc_functional=xc_functional)
+    for basis in bases:
+        q = _Q_RE.search(basis)
+        if not q:
+            continue
+        matching = [p for p in potentials if _q_number(p) == int(q.group(1))]
+        if matching:
+            return basis, matching[0]
+    return None, None
