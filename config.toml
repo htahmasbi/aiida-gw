@@ -30,8 +30,8 @@ max_sites = 10
 # = metadata_options above: shared node, 8 MPI x 4 OpenMP, 250 GB, 72 h
 
 [[clusters.otus.resource_classes]]
-name = "large"
-max_sites = 40
+name = "large"                    # 11-30 atoms: pilot peak 16 GB/rank (AlBiCl6, 32 atoms)
+max_sites = 30
 num_machines = 1
 num_mpiprocs_per_machine = 48
 cpus_per_task = 4
@@ -40,13 +40,25 @@ exclusive = true
 max_wallclock_seconds = 259200
 
 [[clusters.otus.resource_classes]]
-name = "huge"                     # > 40 atoms
-num_machines = 2
-num_mpiprocs_per_machine = 48
-cpus_per_task = 4
+name = "xlarge"                   # 31-45 atoms: RI-RS setup needs >25 GB/rank (B2S3, 40 atoms: 26 GB)
+max_sites = 45
+partition = "largemem"            # 1.5 TB nodes
+num_machines = 1
+num_mpiprocs_per_machine = 24     # 24 x 8 = all 192 cores, ~62 GB per rank
+cpus_per_task = 8
 memory_per_machine = "0"
 exclusive = true
-max_wallclock_seconds = 259200
+max_wallclock_seconds = 432000
+
+[[clusters.otus.resource_classes]]
+name = "huge"                     # > 45 atoms: Bi2(S2O7)3 (58) needed 27.6 GB/rank in RI-RS setup
+partition = "largemem"
+num_machines = 2
+num_mpiprocs_per_machine = 24
+cpus_per_task = 8
+memory_per_machine = "0"
+exclusive = true
+max_wallclock_seconds = 432000
 
 [clusters.rosi]
 # Same CP2K revision (d002a77, cp2k_master_20261126). MPI binding is set on the AiiDA
@@ -70,7 +82,7 @@ max_sites = 10
 
 [[clusters.rosi.resource_classes]]
 name = "large"
-max_sites = 40
+max_sites = 30
 num_machines = 1
 num_mpiprocs_per_machine = 48
 cpus_per_task = 4
@@ -79,13 +91,23 @@ exclusive = true
 max_wallclock_seconds = 345600    # 96 h
 
 [[clusters.rosi.resource_classes]]
-name = "huge"
-num_machines = 2
-num_mpiprocs_per_machine = 48
-cpus_per_task = 4
+name = "xlarge"
+max_sites = 45
+num_machines = 1
+num_mpiprocs_per_machine = 24
+cpus_per_task = 8
 memory_per_machine = "0"
 exclusive = true
 max_wallclock_seconds = 432000    # 120 h (partition limit 5 days)
+
+[[clusters.rosi.resource_classes]]
+name = "huge"
+num_machines = 2
+num_mpiprocs_per_machine = 24
+cpus_per_task = 8
+memory_per_machine = "0"
+exclusive = true
+max_wallclock_seconds = 432000
 
 [cp2k]
 cutoff = 400
