@@ -25,7 +25,7 @@ case "${CLUSTER}" in
     HOSTNAME_="fe.otus.pc2.uni-paderborn.de"
     SSH_HOST="otus-login3"
     DESCRIPTION="Paderborn PC2 Otus (SLURM), normal/largemem partitions, 192 cores/node"
-    WORKDIR="/scratch/hpc-prf-nniap/hpchota/aiida-gw-runs"
+    WORKDIR="/scratch/hpc-prf-nniap/hpchota/aiida-gw2d-runs"
     MPIRUN="srun"
     COMPUTER_PREPEND=""
     USE_DOUBLE_QUOTES="--not-use-double-quotes"
