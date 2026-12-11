@@ -170,8 +170,10 @@ resolve_from_files = true
 # orb_basis = "aug-TZVP-MOLOPT-GTH-tier-2"
 # potential = "GTH-PBE-q3"
 
-# Cube files to write and retrieve: V_HARTREE_CUBE (band alignment, ~6 MB for MoS2), E_DENSITY_CUBE; [] = none
-cube_files = ["V_HARTREE_CUBE"]
+# Cube files to write and retrieve. With the 2D analytic Poisson solver CP2K's V_HARTREE_CUBE is not the
+# physical potential (antisymmetric, no flat vacuum; test 2026-12-10), while the band edges (*_vbm/*_cbm)
+# are already referenced to the vacuum level. The electron density is unaffected (e.g. for layer dipoles).
+cube_files = ["E_DENSITY_CUBE"]
 # Binary wavefunction restarts (~120 MB per MoS2 run) are left on otus scratch, not stored in AiiDA.
 retrieve_wfn_restart = false
 

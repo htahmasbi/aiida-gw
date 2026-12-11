@@ -8,6 +8,7 @@ Every script has `--help`.
 |:--|:--|
 | `setup_profile.sh [PROFILE]` | create the PostgreSQL database and AiiDA profile (default `gw2d_cp2k`) |
 | `setup_cluster.sh otus\|rosi [PROFILE]` | create the AiiDA computer and the CP2K code of a cluster, with the MPI binding/quoting it needs |
+| `submit_batch.sh FILE GROUP [--cluster rosi]` | submit one HT batch (pre-check, confirmation, submission, log in `logs/`); refuses a group that already has workflows |
 | `precheck_ht.py FILES` | before submitting: what will run or be skipped per JSON set, geometry check, resource classes, storage estimate |
 | `dryrun_submit.py FILE --ids ...` | show the SLURM header and launch line `aiida-gw run` would generate (nothing is submitted) |
 | `group_summary.py` | one line per group: how many workflows are ok/failed/running |
@@ -20,8 +21,7 @@ Typical batch cycle:
 
 ```bash
 python utils/precheck_ht.py structures_pbev1_20261204/mc2d_2elements_1.json --exclude-magnetic
-aiida-gw run --mode gw --json-files structures_pbev1_20261204/mc2d_2elements_1.json \
-    --exclude-magnetic --max-structures 100 --run-group gw2026_2el_1
+bash utils/submit_batch.sh structures_pbev1_20261204/mc2d_2elements_1.json gw2026_2el_1
 python utils/group_summary.py --contains gw2026
 python utils/run_report.py --group gw2026_2el_1 --failed-only
 python utils/resubmit.py --group gw2026_2el_1 --reason no_output --to-group gw2026_2el_1 --dry-run
