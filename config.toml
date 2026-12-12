@@ -22,11 +22,13 @@ partition = "normal"
 account = "hpc-prf-nniap"
 
 # Size-dependent resources, chosen automatically from the number of atoms (first match wins).
+# "small" (shared node, 31 GB/rank) <= 6 atoms: the 2-element HT batches peaked at 23.7 GB/rank there,
+# but 7-10 atom cells with heavy/large-basis elements reached 28 GB and Mo2O8 (10 atoms) 35 GB (OOM).
 # CP2K RI-RS GW sizes its buffers from the node-wide free memory, so anything beyond small cells
 # needs exclusive nodes (pilot 2026-12-07: 16-58 atoms OOM-killed on shared nodes).
 [[clusters.otus.resource_classes]]
 name = "small"
-max_sites = 10
+max_sites = 6
 # = metadata_options above: shared node, 8 MPI x 4 OpenMP, 250 GB, 72 h
 
 [[clusters.otus.resource_classes]]
@@ -78,7 +80,7 @@ account = "casus"
 
 [[clusters.rosi.resource_classes]]
 name = "small"
-max_sites = 10
+max_sites = 6
 
 [[clusters.rosi.resource_classes]]
 name = "large"
