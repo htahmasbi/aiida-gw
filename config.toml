@@ -78,16 +78,28 @@ partition = "cpu-genoa-casus"
 account = "casus"
 
 
+# rosi: every class runs on exclusive nodes with 24 MPI x 8 OpenMP per node (layout test with CP2K
+# cacc660a7e, 24 atoms: 24x8 4990 s < 48x4 5329 s < 96x2 6176 s). Reasons:
+#  - mpirun's explicit rank binding fails on shared nodes ("process placement would cause the process to
+#    be bound to CPUs in more than one package") when SLURM hands out awkward core sets;
+#  - srun --mpi=pmix hangs with the current OpenMPI (PMIx 6.1 vs SLURM's pmix_v4 plugin);
+#  - CP2K's RI-RS GW sizes memory from the node-wide free memory, which is only right on exclusive nodes.
 [[clusters.rosi.resource_classes]]
 name = "small"
 max_sites = 6
+num_machines = 1
+num_mpiprocs_per_machine = 24
+cpus_per_task = 8
+memory_per_machine = "0"
+exclusive = true
+max_wallclock_seconds = 172800    # 48 h
 
 [[clusters.rosi.resource_classes]]
 name = "large"
 max_sites = 30
 num_machines = 1
-num_mpiprocs_per_machine = 48
-cpus_per_task = 4
+num_mpiprocs_per_machine = 24
+cpus_per_task = 8
 memory_per_machine = "0"
 exclusive = true
 max_wallclock_seconds = 345600    # 96 h

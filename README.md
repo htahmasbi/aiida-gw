@@ -139,9 +139,10 @@ MC2D, `magnetic_state`, `structure_uuid`).
 - **Memory:** CP2K's RI-RS GW sizes its buffers from the node-wide free memory and ignores
   `MEMORY_PER_PROC`. On shared nodes larger cells are then killed for exceeding the job's memory,
   which is why the `large`/`huge` resource classes use exclusive nodes.
-- **MPI binding on rosi:** ranks must be pinned
-  (`--map-by ppr:<ranks>:node:PE=<threads> --bind-to core`, ~12× faster); `setup_cluster.sh` sets
-  this up.
+- **MPI on rosi:** ranks must be pinned (`--map-by ppr:<ranks>:node:PE=<threads> --bind-to core`,
+  ~12x faster; `setup_cluster.sh` sets this up). The binding only works reliably on exclusive nodes
+  (on shared nodes OpenMPI can refuse the core set SLURM hands out), and `srun --mpi=pmix` hangs with
+  the current OpenMPI, so all rosi resource classes use exclusive nodes with 24 MPI x 8 OpenMP.
 - **Network:** AiiDA needs a stable ssh connection to the clusters. If the connection drops, AiiDA
   pauses the affected calculations after 5 failed attempts; resume them with
   `verdi process play --all` once the connection is back.
