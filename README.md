@@ -172,7 +172,3 @@ tests/
 ## License
 
 MIT
-
-## Contact
-
-h.tahmasb@gmail.com
